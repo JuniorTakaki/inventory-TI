@@ -157,10 +157,9 @@ def upsert_inventory(db_path, data: dict) -> bool:
     values = [hostname, *(_encode(c, data.get(c)) for c in hardware), _now()]
     placeholders = ", ".join("?" for _ in columns)
     updates = ", ".join(f"{c} = excluded.{c}" for c in hardware)
-    sql = (  # nosec B608 - colunas vêm de constantes; valores vão como parâmetros
-        f"INSERT INTO assets ({', '.join(columns)}) VALUES ({placeholders}) "
-        f"ON CONFLICT(hostname) DO UPDATE SET {updates}"
-    )
+    # Colunas vêm das constantes do módulo; os valores vão como parâmetros (?).
+    insert = f"INSERT INTO assets ({', '.join(columns)}) VALUES ({placeholders})"  # nosec B608
+    sql = f"{insert} ON CONFLICT(hostname) DO UPDATE SET {updates}"  # nosec B608
     with connect(db_path) as conn:
         exists = conn.execute("SELECT 1 FROM assets WHERE hostname = ?", (hostname,)).fetchone()
         conn.execute(sql, values)
