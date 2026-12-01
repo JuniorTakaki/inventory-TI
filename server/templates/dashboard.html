@@ -6,33 +6,35 @@
     <p class="metric-value">{{ stats.total }}</p>
   </div>
   <a class="metric metric-link" href="{{ url_for('web.tickets') }}">
-    <p class="metric-label">Tickets abertos</p>
-    <p class="metric-value {{ 'accent' if stats.open_tickets }}">{{ stats.open_tickets }}</p>
+    <p class="metric-label"><span class="dot {{ 'accent' if stats.open_tickets }}"></span>Tickets abertos</p>
+    <p class="metric-value">{{ stats.open_tickets }}</p>
   </a>
   <div class="metric">
-    <p class="metric-label">Em manutenção</p>
-    <p class="metric-value {{ 'warn' if stats.maintenance }}">{{ stats.maintenance }}</p>
+    <p class="metric-label"><span class="dot {{ 'warn' if stats.maintenance }}"></span>Em manutenção</p>
+    <p class="metric-value">{{ stats.maintenance }}</p>
   </div>
   <div class="metric">
-    <p class="metric-label">Disco acima de {{ disk_alert }}%</p>
-    <p class="metric-value {{ 'danger' if stats.disk_alert }}">{{ stats.disk_alert }}</p>
+    <p class="metric-label"><span class="dot {{ 'danger' if stats.disk_alert }}"></span>Disco acima de {{ disk_alert }}%</p>
+    <p class="metric-value">{{ stats.disk_alert }}</p>
   </div>
   <div class="metric">
-    <p class="metric-label">Sem coleta há 7+ dias</p>
-    <p class="metric-value {{ 'warn' if stats.stale }}">{{ stats.stale }}</p>
+    <p class="metric-label"><span class="dot {{ 'warn' if stats.stale }}"></span>Sem coleta há 7+ dias</p>
+    <p class="metric-value">{{ stats.stale }}</p>
   </div>
 </section>
 
 <form class="filters" method="get" action="{{ url_for('web.dashboard') }}">
   <label class="sr-only" for="q">Buscar</label>
-  <input id="q" name="q" type="search" value="{{ search }}" placeholder="Buscar por hostname, usuário ou IP">
+  <input id="q" name="q" type="search" value="{{ search }}" placeholder="Buscar por hostname, usuário ou IP" data-shortcut-focus="/">
   <label class="sr-only" for="status">Status</label>
-  <select id="status" name="status" data-autosubmit>
-    <option value="">Todos os status</option>
-    {% for option in status_options %}
-      <option value="{{ option }}" {{ 'selected' if option == status }}>{{ option }}</option>
-    {% endfor %}
-  </select>
+  <span class="select">
+    <select id="status" name="status" data-autosubmit>
+      <option value="">Todos os status</option>
+      {% for option in status_options %}
+        <option value="{{ option }}" {{ 'selected' if option == status }}>{{ option }}</option>
+      {% endfor %}
+    </select>
+  </span>
   <button type="submit" class="button">Filtrar</button>
   {% if search or status %}<a class="link" href="{{ url_for('web.dashboard') }}">Limpar</a>{% endif %}
 </form>
@@ -61,7 +63,7 @@
         </td>
         <td>
           {% set open_count = open_counts.get(row.hostname, 0) %}
-          {% if open_count %}<span class="badge badge-accent">{{ open_count }} aberto{{ 's' if open_count > 1 }}</span>{% else %}<span class="muted">—</span>{% endif %}
+          {% if open_count %}<a class="badge badge-accent" href="{{ url }}#tickets">{{ open_count }} aberto{{ 's' if open_count > 1 }}</a>{% else %}<span class="muted">—</span>{% endif %}
         </td>
         <td class="{{ 'warn' if row.last_updated | is_stale }}">{{ row.last_updated | time_ago }}</td>
       </tr>

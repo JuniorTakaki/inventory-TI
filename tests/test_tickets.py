@@ -28,7 +28,7 @@ def test_cria_ticket_vinculado_ao_device(db_path, asset):
     assert ticket["status"] == "Aberto"
     assert ticket["device_model"] == "Dell Latitude"
     assert ticket["updates"][0]["message"] == "Ticket aberto."
-    assert db.get_asset_history(db_path, asset)[0]["summary"] == f"Ticket #{ticket_id} aberto: Notebook lento"
+    assert db.get_asset_history(db_path, asset)[0]["summary"] == f"TK-{ticket_id} aberto: Notebook lento"
 
 
 def test_ticket_sem_device(db_path, asset):
@@ -90,6 +90,8 @@ def test_lista_e_filtra_tickets(db_path, asset):
     assert [t["id"] for t in db.list_tickets(db_path, scope="Fechado")] == [fechado]
     assert [t["id"] for t in db.list_tickets(db_path, search="Servidor")] == [critica]
     assert [t["id"] for t in db.list_tickets(db_path, search=f"#{baixa}")] == [baixa]
+    assert [t["id"] for t in db.list_tickets(db_path, search=f"tk-{baixa}")] == [baixa]
+    assert [t["id"] for t in db.list_tickets(db_path, scope="encerrados")] == [fechado]
     assert db.open_ticket_counts(db_path) == {"PC-01": 2}
 
 
@@ -211,3 +213,31 @@ def test_api_tickets_exige_token(client):
 )
 def test_api_valida_ticket(client, auth, body, status):
     assert client.post("/api/tickets", headers=auth, json=body).status_code == status
+
+
+def test_lista_agrupa_por_status(web, db_path):
+    andamento = db.create_ticket(db_path, title="Em atendimento", description="x")
+    db.update_ticket(db_path, andamento, author="X", status="Em andamento")
+    db.create_ticket(db_path, title="Novo chamado", description="x")
+    html = web.get("/tickets").get_data(as_text=True)
+    assert html.index('aria-label="Aberto"') < html.index('aria-label="Em andamento"')
+    assert f"TK-{andamento}" in html
+
+
+def test_acoes_rapidas_usam_o_nome_lembrado(web, db_path):
+    ticket_id = db.create_ticket(db_path, title="Monitor sem imagem", description="x")
+    web.post(f"/tickets/{ticket_id}/atualizar", data={"csrf_token": CSRF, "author": "Takaki", "message": "Vou olhar"})
+
+    page = web.get(f"/tickets/{ticket_id}").get_data(as_text=True)
+    assert "Comentando como" in page and "Assumir" in page
+
+    # "Assumir": só técnico (e status) no formulário, sem campo de nome
+    web.post(f"/tickets/{ticket_id}/atualizar",
+             data={"csrf_token": CSRF, "technician": "Takaki", "status": "Em andamento"})
+    ticket = db.get_ticket(db_path, ticket_id)
+    assert (ticket["technician"], ticket["status"]) == ("Takaki", "Em andamento")
+    assert ticket["updates"][-1]["author"] == "Takaki"
+
+    web.post(f"/tickets/{ticket_id}/atualizar", data={"csrf_token": CSRF, "status": "Resolvido"})
+    assert db.get_ticket(db_path, ticket_id)["status"] == "Resolvido"
+    assert "Reabrir" in web.get(f"/tickets/{ticket_id}").get_data(as_text=True)

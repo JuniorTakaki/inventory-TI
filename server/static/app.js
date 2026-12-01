@@ -39,3 +39,23 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
 });
+
+// Atalhos de teclado (como no Linear): C abre um ticket novo, / foca a busca
+document.addEventListener("keydown", (event) => {
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  const target = event.target;
+  if (target.closest("input, textarea, select, [contenteditable]")) return;
+  const key = event.key.toLowerCase();
+  const link = document.querySelector(`[data-shortcut="${key}"]`);
+  if (link) { event.preventDefault(); window.location.href = link.href; return; }
+  const field = document.querySelector(`[data-shortcut-focus="${event.key}"]`);
+  if (field) { event.preventDefault(); field.focus(); }
+});
+
+// Técnico no painel de propriedades: salva ao sair do campo, se mudou
+document.addEventListener("DOMContentLoaded", () => {
+  document.querySelectorAll(".properties input[name=technician]").forEach((input) => {
+    const original = input.value;
+    input.addEventListener("change", () => { if (input.value !== original) input.form.submit(); });
+  });
+});

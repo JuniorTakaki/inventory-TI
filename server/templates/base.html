@@ -10,16 +10,20 @@
 </head>
 <body>
   {% if session.get('auth') %}
+  {% set section = request.endpoint or '' %}
   <header class="topbar">
-    <a class="brand" href="{{ url_for('web.dashboard') }}">/ inventário<span>.ti</span></a>
-    <nav class="topnav">
-      <a href="{{ url_for('web.dashboard') }}">Ativos</a>
-      <a href="{{ url_for('web.tickets') }}">Tickets</a>
-      <form method="post" action="{{ url_for('web.logout') }}">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <button type="submit" class="link-button">Sair</button>
-      </form>
-    </nav>
+    <div class="topbar-inner">
+      <a class="brand" href="{{ url_for('web.dashboard') }}"><span class="brand-mark" aria-hidden="true"></span>Inventário de TI</a>
+      <nav class="topnav">
+        <a href="{{ url_for('web.dashboard') }}" class="{{ 'active' if section in ('web.dashboard', 'web.asset_detail') }}">Ativos</a>
+        <a href="{{ url_for('web.tickets') }}" class="{{ 'active' if section in ('web.tickets', 'web.ticket_detail') }}">Tickets</a>
+        <form method="post" action="{{ url_for('web.logout') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="link-button">Sair</button>
+        </form>
+        <a class="nav-cta" href="{{ url_for('web.new_ticket') }}" data-shortcut="c">Novo ticket<kbd>C</kbd></a>
+      </nav>
+    </div>
   </header>
   {% endif %}
   <main class="container">

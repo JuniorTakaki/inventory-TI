@@ -89,6 +89,14 @@ def safe_next(target: str | None) -> str:
     return url_for("web.dashboard")
 
 
+def initials(name) -> str:
+    """Iniciais para o avatar do técnico (ex.: 'Armando Takaki' -> 'AT')."""
+    parts = [p for p in str(name or "").replace(".", " ").split() if p]
+    if not parts:
+        return "?"
+    return (parts[0][0] + (parts[-1][0] if len(parts) > 1 else "")).upper()
+
+
 def compute_stats(rows: list[dict], open_tickets: int = 0) -> dict:
     return {
         "open_tickets": open_tickets,
@@ -135,6 +143,7 @@ def create_web_blueprint(db_path, password: str) -> Blueprint:
     def inject_helpers():
         return {
             "csrf_token": csrf_token,
+            "tech_name": session.get("tech_name", ""),
             "status_class": lambda value: BADGE_CLASSES.get(value, "muted"),
             "category_labels": CATEGORY_LABELS,
         }
@@ -147,6 +156,8 @@ def create_web_blueprint(db_path, password: str) -> Blueprint:
     bp.add_app_template_filter(format_datetime, "datetime_br")
     bp.add_app_template_filter(bar_class, "bar_class")
     bp.add_app_template_filter(is_stale, "is_stale")
+    bp.add_app_template_filter(db.ticket_key, "ticket_key")
+    bp.add_app_template_filter(initials, "initials")
 
     @bp.route("/login", methods=["GET", "POST"])
     def login():
@@ -247,14 +258,17 @@ def create_web_blueprint(db_path, password: str) -> Blueprint:
     @login_required
     def tickets():
         scope = request.args.get("status", "abertos")
-        if scope not in ("abertos", "todos", *db.TICKET_STATUSES):
+        if scope not in ("abertos", "encerrados", "todos", *db.TICKET_STATUSES):
             scope = "abertos"
         priority = request.args.get("priority", "")
         if priority not in db.TICKET_PRIORITIES:
             priority = ""
         search = request.args.get("q", "").strip()[:100]
+        found = db.list_tickets(db_path, scope=scope, priority=priority, search=search)
+        # Agrupa por status, na ordem do fluxo (como o board do Linear)
+        groups = [(status, [t for t in found if t["status"] == status]) for status in db.TICKET_STATUSES]
         return render_template(
-            "tickets.html", tickets=db.list_tickets(db_path, scope=scope, priority=priority, search=search),
+            "tickets.html", groups=[g for g in groups if g[1]], total=len(found),
             scope=scope, priority=priority, search=search,
             statuses=db.TICKET_STATUSES, priorities=db.TICKET_PRIORITIES,
         )
@@ -279,7 +293,7 @@ def create_web_blueprint(db_path, password: str) -> Blueprint:
                 flash(str(exc), "error")
             else:
                 remember_name(data["technician"] or "")
-                flash(f"Ticket #{ticket_id} aberto.", "success")
+                flash(f"{db.ticket_key(ticket_id)} aberto.", "success")
                 return redirect(url_for("web.ticket_detail", ticket_id=ticket_id))
         return render_template(
             "ticket_new.html", form=form, assets=db.list_assets(db_path),
@@ -294,15 +308,18 @@ def create_web_blueprint(db_path, password: str) -> Blueprint:
             abort(404, description="Ticket não encontrado.")
         return render_template(
             "ticket.html", ticket=ticket, statuses=db.TICKET_STATUSES, priorities=db.TICKET_PRIORITIES,
-            tech_name=session.get("tech_name", ""),
+            closed_statuses=db.TICKET_CLOSED_STATUSES,
         )
 
     @bp.post("/tickets/<int:ticket_id>/atualizar")
     @login_required
     def update_ticket(ticket_id):
         check_csrf()
+        form = request.form.to_dict()
+        if not form.get("author", "").strip():  # quem já se identificou não precisa repetir o nome
+            form["author"] = session.get("tech_name", "")
         try:
-            data = validate_ticket_update(request.form)
+            data = validate_ticket_update(form)
             db.update_ticket(db_path, ticket_id, **data)
         except ValidationError as exc:
             for message in exc.errors:

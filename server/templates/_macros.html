@@ -1,0 +1,21 @@
+{# Ícones no estilo Linear: círculo de status e barras de prioridade #}
+{% set STATUS_ICON = {'Aberto': '', 'Em andamento': 's-andamento', 'Aguardando': 's-aguardando',
+                      'Resolvido': 's-resolvido', 'Fechado': 's-fechado'} %}
+{% set PRIO_ICON = {'Baixa': 'prio-baixa', 'Média': 'prio-media', 'Alta': 'prio-alta', 'Crítica': 'prio-critica'} %}
+
+{% macro status_icon(status) -%}
+  <span class="status-icon {{ STATUS_ICON.get(status, '') }}" title="Status: {{ status }}" aria-hidden="true"></span>
+{%- endmacro %}
+
+{% macro prio_icon(priority) -%}
+  {% if priority == 'Crítica' %}
+    <span class="prio prio-critica" title="Prioridade: Crítica" aria-label="Prioridade crítica">!</span>
+  {% else %}
+    <span class="prio {{ PRIO_ICON.get(priority, '') }}" title="Prioridade: {{ priority }}" aria-label="Prioridade {{ priority | lower }}"><i></i><i></i><i></i></span>
+  {% endif %}
+{%- endmacro %}
+
+{% macro avatar(name) -%}
+  {% if name %}<span class="avatar" title="{{ name }}">{{ name | initials }}</span>
+  {% else %}<span class="avatar avatar-none" title="Sem técnico"></span>{% endif %}
+{%- endmacro %}

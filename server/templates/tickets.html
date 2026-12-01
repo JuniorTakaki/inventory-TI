@@ -1,58 +1,52 @@
 {% extends "base.html" %}
+{% from "_macros.html" import status_icon, prio_icon, avatar %}
 {% block title %}Tickets · Inventário de TI{% endblock %}
 {% block content %}
 <header class="page-header">
-  <h1>Tickets</h1>
-  <a class="button primary" href="{{ url_for('web.new_ticket') }}">Abrir ticket</a>
+  <h1>Tickets <span class="count">{{ total }}</span></h1>
+  <nav class="tabs" aria-label="Escopo">
+    {% for value, label in [('abertos', 'Abertos'), ('encerrados', 'Encerrados'), ('todos', 'Todos')] %}
+      <a href="{{ url_for('web.tickets', status=value, priority=priority or None, q=search or None) }}"
+         class="{{ 'active' if scope == value }}">{{ label }}</a>
+    {% endfor %}
+  </nav>
 </header>
 
 <form class="filters" method="get" action="{{ url_for('web.tickets') }}">
+  <input type="hidden" name="status" value="{{ scope }}">
   <label class="sr-only" for="q">Buscar</label>
-  <input id="q" name="q" type="search" value="{{ search }}" placeholder="Buscar por título, device, solicitante ou #número">
-  <label class="sr-only" for="status">Status</label>
-  <select id="status" name="status" data-autosubmit>
-    <option value="abertos" {{ 'selected' if scope == 'abertos' }}>Abertos</option>
-    <option value="todos" {{ 'selected' if scope == 'todos' }}>Todos</option>
-    {% for option in statuses %}
-      <option value="{{ option }}" {{ 'selected' if option == scope }}>{{ option }}</option>
-    {% endfor %}
-  </select>
+  <input id="q" name="q" type="search" value="{{ search }}" placeholder="Buscar por título, device, solicitante ou TK-número" data-shortcut-focus="/">
   <label class="sr-only" for="priority">Prioridade</label>
-  <select id="priority" name="priority" data-autosubmit>
-    <option value="">Todas as prioridades</option>
-    {% for option in priorities %}
-      <option value="{{ option }}" {{ 'selected' if option == priority }}>{{ option }}</option>
-    {% endfor %}
-  </select>
+  <span class="select">
+    <select id="priority" name="priority" data-autosubmit>
+      <option value="">Todas as prioridades</option>
+      {% for option in priorities %}
+        <option value="{{ option }}" {{ 'selected' if option == priority }}>{{ option }}</option>
+      {% endfor %}
+    </select>
+  </span>
   <button type="submit" class="button">Filtrar</button>
 </form>
 
-{% if tickets %}
-<div class="table-wrap">
-  <table class="assets">
-    <thead>
-      <tr><th>#</th><th>Título</th><th>Device</th><th>Prioridade</th><th>Status</th><th>Técnico</th><th>Atualizado</th></tr>
-    </thead>
-    <tbody>
-      {% for ticket in tickets %}
-      {% set url = url_for('web.ticket_detail', ticket_id=ticket.id) %}
-      <tr data-href="{{ url }}">
-        <td class="mono muted">{{ ticket.id }}</td>
-        <td class="title-cell"><a href="{{ url }}">{{ ticket.title }}</a><span class="muted small"> · {{ ticket.category }}</span></td>
-        <td class="mono">{% if ticket.asset_hostname %}{{ ticket.asset_hostname }}{% else %}<span class="muted">—</span>{% endif %}</td>
-        <td><span class="badge badge-{{ status_class(ticket.priority) }}">{{ ticket.priority }}</span></td>
-        <td><span class="badge badge-{{ status_class(ticket.status) }}">{{ ticket.status }}</span></td>
-        <td>{{ ticket.technician or '—' }}</td>
-        <td class="muted">{{ ticket.updated_at | time_ago }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div>
+{% for status, items in groups %}
+  <section class="issue-group" aria-label="{{ status }}">
+    <header class="issue-group-head">{{ status_icon(status) }} {{ status }} <span class="count">{{ items | length }}</span></header>
+    {% for ticket in items %}
+      <a class="issue-row" href="{{ url_for('web.ticket_detail', ticket_id=ticket.id) }}">
+        {{ prio_icon(ticket.priority) }}
+        <span class="issue-id">{{ ticket.id | ticket_key }}</span>
+        <span class="issue-title">{{ ticket.title }}</span>
+        <span class="hide-sm">{% if ticket.asset_hostname %}<span class="device-chip">{{ ticket.asset_hostname }}</span>{% endif %}</span>
+        <span class="issue-meta hide-sm">{{ ticket.category }}</span>
+        {{ avatar(ticket.technician) }}
+        <span class="issue-meta">{{ ticket.updated_at | time_ago }}</span>
+      </a>
+    {% endfor %}
+  </section>
 {% else %}
-<section class="empty">
-  <h2>Nenhum ticket {{ 'aberto' if scope == 'abertos' and not search and not priority else 'encontrado' }}</h2>
-  <p class="muted">Abra um ticket pela página do device ou pelo botão acima.</p>
-</section>
-{% endif %}
+  <section class="empty">
+    <h2>{{ 'Nenhum ticket aberto' if scope == 'abertos' and not search and not priority else 'Nenhum ticket encontrado' }}</h2>
+    <p class="muted">Abra um ticket pela página do device ou com a tecla <kbd>C</kbd>.</p>
+  </section>
+{% endfor %}
 {% endblock %}

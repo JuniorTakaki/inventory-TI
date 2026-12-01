@@ -69,6 +69,12 @@ TICKET_OPEN_STATUSES = ("Aberto", "Em andamento", "Aguardando")
 TICKET_CLOSED_STATUSES = ("Resolvido", "Fechado")
 TICKET_PRIORITIES = ["Baixa", "Média", "Alta", "Crítica"]
 TICKET_CATEGORIES = ["Hardware", "Software", "Rede", "Acesso e contas", "Periféricos", "Outro"]
+TICKET_PREFIX = "TK"
+
+
+def ticket_key(ticket_id) -> str:
+    """Identificador exibido do ticket, no estilo TK-12."""
+    return f"{TICKET_PREFIX}-{ticket_id}"
 
 MAINTENANCE_DDL = """
 CREATE TABLE IF NOT EXISTS maintenance_logs (
@@ -411,18 +417,21 @@ def create_ticket(db_path, *, title: str, description: str, category: str = "Out
         ticket_id = cursor.lastrowid
         _add_ticket_update(conn, ticket_id, author, "sistema", "Ticket aberto.", now)
         if asset_hostname:
-            add_history(conn, asset_hostname, "ticket", f"Ticket #{ticket_id} aberto: {title}",
+            add_history(conn, asset_hostname, "ticket", f"{ticket_key(ticket_id)} aberto: {title}",
                         field="ticket", new=str(ticket_id), source=author)
     return ticket_id
 
 
 def list_tickets(db_path, *, scope: str = "abertos", priority: str = "", search: str = "",
                  hostname: str = "") -> list[dict]:
-    """Lista tickets. scope: 'abertos', 'todos' ou um status específico."""
+    """Lista tickets. scope: 'abertos', 'encerrados', 'todos' ou um status específico."""
     where, params = [], []
     if scope == "abertos":
         where.append(f"t.status IN ({_open_placeholders()})")
         params += TICKET_OPEN_STATUSES
+    elif scope == "encerrados":
+        where.append(f"t.status IN ({', '.join('?' for _ in TICKET_CLOSED_STATUSES)})")
+        params += TICKET_CLOSED_STATUSES
     elif scope in TICKET_STATUSES:
         where.append("t.status = ?")
         params.append(scope)
@@ -434,7 +443,8 @@ def list_tickets(db_path, *, scope: str = "abertos", priority: str = "", search:
         params.append(hostname)
     if search:
         where.append("(t.title LIKE ? OR t.asset_hostname LIKE ? OR t.requester LIKE ? OR CAST(t.id AS TEXT) = ?)")
-        params += [f"%{search}%"] * 3 + [search.lstrip("#")]
+        number = search.upper().removeprefix(f"{TICKET_PREFIX}-").lstrip("#")
+        params += [f"%{search}%"] * 3 + [number]
     closed = ", ".join(f"'{status}'" for status in TICKET_CLOSED_STATUSES)
     base = "SELECT t.*, a.device_model FROM tickets t LEFT JOIN assets a ON a.hostname = t.asset_hostname"
     filters = " WHERE " + " AND ".join(where) if where else ""
@@ -496,7 +506,7 @@ def update_ticket(db_path, ticket_id: int, *, author: str, message: str = "", st
                                f"{label}: {_display(before)} → {_display(after)}", now)
             if column == "status" and ticket["asset_hostname"]:
                 add_history(conn, ticket["asset_hostname"], "ticket",
-                            f"Ticket #{ticket_id}: {before} → {after}", field="ticket", old=before, new=after,
+                            f"{ticket_key(ticket_id)}: {before} → {after}", field="ticket", old=before, new=after,
                             source=author)
         if message:
             _add_ticket_update(conn, ticket_id, author, "comentario", message, now)

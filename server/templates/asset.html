@@ -1,7 +1,8 @@
 {% extends "base.html" %}
+{% from "_macros.html" import status_icon, prio_icon %}
 {% block title %}{{ asset.hostname }} · Inventário de TI{% endblock %}
 {% block content %}
-<a class="link back" href="{{ url_for('web.dashboard') }}">← Ativos</a>
+<nav class="breadcrumb"><a href="{{ url_for('web.dashboard') }}">Ativos</a> <span>›</span> <span class="mono">{{ asset.hostname }}</span></nav>
 
 <header class="asset-header">
   <div>
@@ -9,11 +10,11 @@
     <p class="muted">{{ asset.device_model or 'Modelo desconhecido' }} · {{ asset.os or 'SO desconhecido' }}</p>
   </div>
   <div class="asset-meta">
-    <a class="button" href="{{ url_for('web.new_ticket', hostname=asset.hostname) }}">Abrir ticket</a>
     <span class="badge badge-{{ status_class(asset.status) }}">{{ asset.status or '—' }}</span>
     <span class="muted {{ 'warn' if asset.last_updated | is_stale }}" title="{{ asset.last_updated | datetime_br }}">
       Coletado {{ asset.last_updated | time_ago }}
     </span>
+    <a class="button primary" href="{{ url_for('web.new_ticket', hostname=asset.hostname) }}">Abrir ticket</a>
   </div>
 </header>
 
@@ -103,24 +104,20 @@
   <article class="card" id="tickets">
     <h2>Tickets <span class="count">{{ tickets | length }}</span></h2>
     {% if tickets %}
-      <ul class="ticket-list">
+      <div class="issue-group embedded">
         {% for ticket in tickets %}
-          <li>
-            <a href="{{ url_for('web.ticket_detail', ticket_id=ticket.id) }}">
-              <span class="mono muted">#{{ ticket.id }}</span> {{ ticket.title }}
-            </a>
-            <span class="ticket-tags">
-              <span class="badge badge-{{ status_class(ticket.priority) }}">{{ ticket.priority }}</span>
-              <span class="badge badge-{{ status_class(ticket.status) }}">{{ ticket.status }}</span>
-              <span class="muted small">{{ ticket.created_at | time_ago }}</span>
-            </span>
-          </li>
+          <a class="issue-row compact" href="{{ url_for('web.ticket_detail', ticket_id=ticket.id) }}">
+            {{ status_icon(ticket.status) }}
+            <span class="issue-id">{{ ticket.id | ticket_key }}</span>
+            <span class="issue-title">{{ ticket.title }}</span>
+            {{ prio_icon(ticket.priority) }}
+            <span class="issue-meta">{{ ticket.updated_at | time_ago }}</span>
+          </a>
         {% endfor %}
-      </ul>
+      </div>
     {% else %}
       <p class="muted">Nenhum ticket para este device.</p>
     {% endif %}
-    <a class="link" href="{{ url_for('web.new_ticket', hostname=asset.hostname) }}">+ Abrir ticket para {{ asset.hostname }}</a>
   </article>
 
   <article class="card" id="historico">
@@ -162,16 +159,16 @@
     <form method="post" action="{{ url_for('web.update_status', hostname=asset.hostname) }}" class="stack">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label for="status">Status do ativo</label>
-      <select id="status" name="status">
+      <span class="select"><select id="status" name="status">
         {% for option in status_options %}
           <option value="{{ option }}" {{ 'selected' if option == asset.status }}>{{ option }}</option>
         {% endfor %}
-      </select>
+      </select></span>
       <label for="description">Relatório de manutenção <span class="muted">(opcional)</span></label>
       <textarea id="description" name="description" rows="3" maxlength="2000" placeholder="Ex.: troca do SSD e reinstalação do Windows"></textarea>
       <label for="technician">Técnico</label>
       <input id="technician" name="technician" maxlength="100" placeholder="Obrigatório se houver relatório">
-      <button type="submit" class="button primary">Salvar</button>
+      <button type="submit" class="button secondary">Salvar</button>
     </form>
 
     <h3>Histórico</h3>
@@ -211,7 +208,7 @@
                  {% if name == 'custo' %}inputmode="decimal" placeholder="4500,00"{% endif %}>
         </div>
       {% endfor %}
-      <div class="form-actions"><button type="submit" class="button primary">Salvar dados</button></div>
+      <div class="form-actions"><button type="submit" class="button secondary">Salvar dados</button></div>
     </form>
   </article>
 </section>

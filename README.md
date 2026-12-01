@@ -49,8 +49,13 @@ Cada ticket pode ser vinculado a um device, e a página do device lista os ticke
 - Linha do tempo com comentários e cada alteração de status, prioridade e técnico
 - Lista com busca por título, device, solicitante ou número, e filtros por status e prioridade
 - Abertura também pela API (`POST /api/tickets`), útil para automações e alertas
+- Interface no estilo do Linear: lista agrupada por status, IDs `TK-12`, ícones de prioridade,
+  painel de propriedades que salva ao alterar, ações rápidas (Assumir, Resolver, Reabrir) e atalhos
+  de teclado (`C` abre um ticket, `/` vai para a busca)
 
-![Ticket com linha do tempo](docs/ticket.png)
+![Lista de tickets agrupada por status](docs/tickets.png)
+
+![Ticket com atividade e propriedades](docs/ticket.png)
 
 ## Histórico de alterações
 
@@ -123,6 +128,13 @@ Rotas do painel (`/`, `/login`, `/ativos/<hostname>`) usam login com sessão.
 | `GET` | `/api/tickets?status=&hostname=` | Lista tickets (padrão: abertos) |
 | `POST` | `/api/tickets` | Abre um ticket (`title`, `description`, `hostname`, `priority`, `category`) |
 | `GET` | `/api/support_status?serial=` | Consulta de garantia **simulada** (mock) |
+
+## Design
+
+O visual segue um design system escuro inspirado no Linear: superfícies quase pretas, bordas finas,
+tipografia leve (Inter, com fonte do sistema como alternativa) e um único destaque verde-limão
+reservado à ação principal de cada tela. Os tokens (cores, raios, espaçamentos) ficam no topo de
+`server/static/style.css`.
 
 ## Segurança
 
