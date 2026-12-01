@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% from "_macros.html" import avatar %}
+{% block title %}Usuários · Inventário de TI{% endblock %}
+{% block content %}
+<header class="page-header">
+  <h1>Usuários <span class="count">{{ users | length }}</span></h1>
+</header>
+
+<section class="users-layout">
+  <div class="table-wrap table-menus">
+    <table class="assets static">
+      <thead><tr><th>Nome</th><th>Usuário</th><th>Perfil</th><th>Chamados abertos</th><th>Último acesso</th><th></th></tr></thead>
+      <tbody>
+        {% for user in users %}
+        <tr class="{{ 'inactive' if not user.active }}">
+          <td>{{ avatar(user.name) }} <span class="user-name">{{ user.name }}</span>{% if user.id == current_user.id %} <span class="muted small">(você)</span>{% endif %}</td>
+          <td class="mono">{{ user.username }}</td>
+          <td><span class="badge {{ 'badge-accent' if user.role == 'suporte' else 'badge-muted' }}">{{ roles[user.role] }}</span>
+            {% if not user.active %}<span class="badge badge-danger">Inativo</span>{% endif %}</td>
+          <td>{{ user.open_tickets or '—' }}</td>
+          <td class="muted">{{ user.last_login | time_ago }}</td>
+          <td class="row-actions">
+            <details class="menu">
+              <summary class="button small">Ações</summary>
+              <div class="menu-panel">
+                <form method="post" action="{{ url_for('web.reset_password', user_id=user.id) }}" class="stack">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <label for="pw-{{ user.id }}">Nova senha</label>
+                  <input id="pw-{{ user.id }}" name="password" type="password" minlength="8" required autocomplete="new-password">
+                  <button type="submit" class="button small">Redefinir senha</button>
+                </form>
+                {% if user.id != current_user.id %}
+                <form method="post" action="{{ url_for('web.toggle_user', user_id=user.id) }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button type="submit" class="button small">{{ 'Desativar' if user.active else 'Reativar' }}</button>
+                </form>
+                {% endif %}
+              </div>
+            </details>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <article class="card">
+    <h2>Novo usuário</h2>
+    <form method="post" action="{{ url_for('web.users') }}" class="stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label for="name">Nome</label>
+      <input id="name" name="name" required maxlength="100" value="{{ form.get('name', '') }}" placeholder="Ana Silva">
+      <label for="username">Usuário</label>
+      <input id="username" name="username" required maxlength="50" value="{{ form.get('username', '') }}" placeholder="ana.silva">
+      <p class="muted small">Use o mesmo login do Windows: assim os computadores dele aparecem ao abrir chamado.</p>
+      <label for="email">E-mail <span class="muted">(opcional)</span></label>
+      <input id="email" name="email" type="email" maxlength="200" value="{{ form.get('email', '') }}">
+      <label for="role">Perfil</label>
+      <span class="select"><select id="role" name="role">
+        {% for value, label in roles.items() %}
+          <option value="{{ value }}" {{ 'selected' if form.get('role') == value }}>{{ label }}{{ ' — painel completo' if value == 'suporte' else ' — só abre e acompanha os próprios chamados' }}</option>
+        {% endfor %}
+      </select></span>
+      <label for="password">Senha inicial</label>
+      <input id="password" name="password" type="password" required minlength="8" autocomplete="new-password">
+      <div><button type="submit" class="button secondary">Criar usuário</button></div>
+    </form>
+  </article>
+</section>
+{% endblock %}

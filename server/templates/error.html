@@ -4,6 +4,6 @@
 <section class="empty">
   <p class="error-code">{{ code }}</p>
   <h1>{{ message }}</h1>
-  <a class="button" href="/">Voltar para o início</a>
+  <a class="button" href="{{ url_for('web.portal') if current_user and current_user.role != 'suporte' else '/' }}">Voltar para o início</a>
 </section>
 {% endblock %}

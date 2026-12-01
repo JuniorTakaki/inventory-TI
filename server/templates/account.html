@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Minha conta · Inventário de TI{% endblock %}
+{% block content %}
+<section class="narrow-col">
+  <h1>Minha conta</h1>
+  <article class="card">
+    <dl>
+      <dt>Nome</dt><dd>{{ current_user.name }}</dd>
+      <dt>Usuário</dt><dd class="mono">{{ current_user.username }}</dd>
+      <dt>Perfil</dt><dd>{{ roles[current_user.role] }}</dd>
+      {% if current_user.email %}<dt>E-mail</dt><dd>{{ current_user.email }}</dd>{% endif %}
+    </dl>
+  </article>
+  <article class="card">
+    <h2>Trocar senha</h2>
+    <form method="post" class="stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label for="current_password">Senha atual</label>
+      <input id="current_password" name="current_password" type="password" autocomplete="current-password" required>
+      <label for="new_password">Senha nova</label>
+      <input id="new_password" name="new_password" type="password" autocomplete="new-password" minlength="8" required>
+      <label for="confirm_password">Confirme a senha nova</label>
+      <input id="confirm_password" name="confirm_password" type="password" autocomplete="new-password" minlength="8" required>
+      <div><button type="submit" class="button primary">Trocar senha</button></div>
+    </form>
+  </article>
+</section>
+{% endblock %}

@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Abrir chamado · Central de chamados{% endblock %}
+{% block content %}
+<nav class="breadcrumb"><a href="{{ url_for('web.portal') }}">Meus chamados</a> <span>›</span> <span>Abrir chamado</span></nav>
+<form method="post" action="{{ url_for('web.portal_new') }}" class="composer-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <div class="composer-body">
+    <label class="sr-only" for="title">Assunto</label>
+    <input id="title" name="title" class="title-input" required minlength="3" maxlength="150" autofocus
+           value="{{ form.get('title', '') }}" placeholder="Resumo do problema, ex.: Outlook não abre">
+    <label class="sr-only" for="description">Descrição</label>
+    <textarea id="description" name="description" class="desc-input" required maxlength="5000"
+              placeholder="Conte o que aconteceu, desde quando e se aparece alguma mensagem de erro">{{ form.get('description', '') }}</textarea>
+  </div>
+  <div class="pill-row">
+    <span class="pill-field select" title="Tipo de problema">
+      <label class="sr-only" for="category">Tipo de problema</label>
+      <select id="category" name="category">
+        {% for option in categories %}
+          <option value="{{ option }}" {{ 'selected' if option == form.get('category') }}>{{ option }}</option>
+        {% endfor %}
+      </select>
+    </span>
+    <span class="pill-field select" title="Urgência">
+      <label class="sr-only" for="priority">Urgência</label>
+      <select id="priority" name="priority">
+        {% for option in priorities %}
+          <option value="{{ option }}" {{ 'selected' if option == form.get('priority') }}>Urgência: {{ option }}</option>
+        {% endfor %}
+      </select>
+    </span>
+    {% if devices %}
+      <span class="pill-field select" title="Computador">
+        <label class="sr-only" for="asset_hostname">Computador</label>
+        <select id="asset_hostname" name="asset_hostname">
+          <option value="">Não é sobre um computador meu</option>
+          {% for device in devices %}
+            <option value="{{ device.hostname }}" {{ 'selected' if device.hostname == form.get('asset_hostname') }}>{{ device.hostname }}{% if device.device_model %} · {{ device.device_model }}{% endif %}</option>
+          {% endfor %}
+        </select>
+      </span>
+    {% endif %}
+  </div>
+  <div class="composer-actions">
+    <a class="link" href="{{ url_for('web.portal') }}">Cancelar</a>
+    <button type="submit" class="button primary">Enviar chamado</button>
+  </div>
+</form>
+{% endblock %}

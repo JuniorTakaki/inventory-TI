@@ -18,7 +18,7 @@ def set_csrf(client):
 
 def login(client):
     set_csrf(client)
-    return client.post("/login", data={"password": WEB_PASSWORD, "csrf_token": CSRF})
+    return client.post("/login", data={"username": "admin", "password": WEB_PASSWORD, "csrf_token": CSRF})
 
 
 @pytest.fixture
@@ -37,13 +37,13 @@ def test_painel_exige_login(client):
 
 def test_login_com_senha_errada(client):
     set_csrf(client)
-    response = client.post("/login", data={"password": "errada", "csrf_token": CSRF})
+    response = client.post("/login", data={"username": "admin", "password": "errada", "csrf_token": CSRF})
     assert response.status_code == 401
-    assert "Senha incorreta" in response.get_data(as_text=True)
+    assert "Usuário ou senha incorretos" in response.get_data(as_text=True)
 
 
 def test_login_sem_csrf_e_recusado(client):
-    response = client.post("/login", data={"password": WEB_PASSWORD})
+    response = client.post("/login", data={"username": "admin", "password": WEB_PASSWORD})
     assert response.status_code == 400
     assert "text/html" in response.content_type
 
@@ -51,9 +51,9 @@ def test_login_sem_csrf_e_recusado(client):
 def test_login_bloqueia_apos_muitas_tentativas(client):
     for _ in range(5):
         set_csrf(client)
-        client.post("/login", data={"password": "errada", "csrf_token": CSRF})
+        client.post("/login", data={"username": "admin", "password": "errada", "csrf_token": CSRF})
     set_csrf(client)
-    response = client.post("/login", data={"password": WEB_PASSWORD, "csrf_token": CSRF})
+    response = client.post("/login", data={"username": "admin", "password": WEB_PASSWORD, "csrf_token": CSRF})
     assert response.status_code == 429
 
 
@@ -67,7 +67,8 @@ def test_login_ok_mostra_ativos(logged):
 
 def test_login_ignora_redirecionamento_externo(client):
     set_csrf(client)
-    response = client.post("/login?next=//site-malicioso.com", data={"password": WEB_PASSWORD, "csrf_token": CSRF})
+    response = client.post("/login?next=//site-malicioso.com",
+                           data={"username": "admin", "password": WEB_PASSWORD, "csrf_token": CSRF})
     assert response.headers["Location"] == "/"
 
 

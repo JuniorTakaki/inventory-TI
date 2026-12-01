@@ -6,9 +6,10 @@
 
 Gestão de ativos de TI para equipes de suporte. Um **agente** coleta hardware e sistema de cada máquina
 (Windows via WMI, Linux via `/sys` e utilitários do sistema) e envia para uma **API** Flask protegida por token,
-que guarda tudo em SQLite. Um **painel web** com login permite consultar os ativos, abrir **tickets
-vinculados a cada device** e acompanhar o **histórico de alterações** de cada máquina: troca de
-componentes, rodízio de usuários, softwares instalados e removidos.
+que guarda tudo em SQLite. Um **painel web** permite ao suporte consultar os ativos, tratar **tickets
+vinculados a cada device** e acompanhar o **histórico de alterações** de cada máquina (troca de
+componentes, rodízio de usuários, softwares instalados e removidos). Os **usuários comuns** têm um
+portal próprio para abrir e acompanhar os seus chamados.
 
 ![Painel web: lista de ativos](docs/painel.png)
 
@@ -39,6 +40,22 @@ editados pelo painel: **a coleta automática nunca sobrescreve esses campos**.
 - Página do ativo com hardware, armazenamento, monitores e softwares (com filtro)
 - Formulário de status com relatório de manutenção e histórico
 - Edição dos dados administrativos (patrimônio, compra, garantia, localização)
+
+## Perfis de acesso
+
+| Perfil | O que vê |
+|---|---|
+| **Suporte** | Painel completo: ativos, todos os tickets, histórico, usuários |
+| **Usuário** | Só o portal: abre chamados, acompanha e responde os próprios, reabre se o problema voltar |
+
+- Login individual (usuário e senha), senhas guardadas como hash e troca de senha em "Minha conta"
+- O autor de cada comentário e alteração é sempre o usuário logado (auditoria de verdade)
+- **Notas internas**: o suporte pode comentar algo que o solicitante não vê
+- No portal, o usuário só consegue vincular ao chamado os computadores que são dele (designados a ele
+  ou com ele logado na última coleta). Por isso, cadastre o usuário com o mesmo login do Windows.
+- Usuário desativado perde o acesso na hora
+
+![Portal do usuário](docs/portal.png)
 
 ## Tickets
 
@@ -109,7 +126,9 @@ python -m agent             # coleta e envia para a API
 
 ### 4. Painel web
 
-Abra **http://localhost:5000** e entre com a senha de `INVENTORY_WEB_PASSWORD`.
+Abra **http://localhost:5000** e entre com o usuário `admin` e a senha de `INVENTORY_WEB_PASSWORD`
+(esse usuário de suporte é criado no primeiro acesso). Troque a senha em "Minha conta" e cadastre a
+equipe e os usuários na tela **Usuários**.
 
 Relatório rápido no terminal: `python -m server.report`
 
@@ -117,7 +136,7 @@ Relatório rápido no terminal: `python -m server.report`
 
 Todas as rotas `/api/*` exigem o header `Authorization: Bearer <token>`.
 
-Rotas do painel (`/`, `/login`, `/ativos/<hostname>`) usam login com sessão.
+Rotas do painel (`/`, `/tickets`, `/usuarios`) e do portal (`/portal`) usam login com sessão.
 
 | Método | Rota | Descrição |
 |---|---|---|
@@ -144,7 +163,10 @@ reservado à ação principal de cada tela. Os tokens (cores, raios, espaçament
 - Consultas SQL parametrizadas
 - Erros detalhados só no log; o cliente recebe mensagem genérica
 - API escuta só em `127.0.0.1` por padrão; debug desligado
-- Painel: senha comparada em tempo constante, bloqueio após 5 tentativas, nova sessão a cada login
+- Painel: usuários com perfis, senhas com hash (Werkzeug), bloqueio após 5 tentativas de login e nova
+  sessão a cada login
+- Permissões checadas no servidor: usuário comum recebe 403 em ações do suporte e 404 em chamados de
+  outras pessoas
 - Cookie de sessão `HttpOnly` e `SameSite=Lax` (`Secure` com HTTPS) e proteção CSRF em todos os formulários
 - Headers de segurança: Content-Security-Policy sem scripts inline, `X-Frame-Options`, `nosniff`
 - Conteúdo coletado sempre escapado no HTML (sem XSS) e redirecionamento só para o próprio site

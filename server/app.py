@@ -57,10 +57,16 @@ def create_app(settings: Settings | None = None) -> Flask:
     db_path = settings.db_path
     expected_token = settings.api_token.encode()
 
-    if settings.web_password:
-        app.register_blueprint(create_web_blueprint(db_path, settings.web_password))
+    if db.count_users(db_path) == 0 and settings.web_password:
+        # Primeiro acesso: cria o usuário de suporte inicial com a senha do .env
+        db.create_user(db_path, username=settings.admin_user, name="Administrador",
+                       password=settings.web_password, role="suporte")
+        logger.warning("Usuário de suporte '%s' criado com a senha de INVENTORY_WEB_PASSWORD. "
+                       "Troque a senha em Minha conta.", settings.admin_user)
+    if db.count_users(db_path) > 0:
+        app.register_blueprint(create_web_blueprint(db_path))
     else:
-        logger.warning("INVENTORY_WEB_PASSWORD não definido: painel web desligado, só a API responde.")
+        logger.warning("Nenhum usuário e INVENTORY_WEB_PASSWORD não definido: painel desligado, só a API responde.")
 
     @app.after_request
     def add_security_headers(response):

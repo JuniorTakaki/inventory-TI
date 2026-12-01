@@ -12,14 +12,15 @@
     <h1>{{ ticket.title }}</h1>
     <div class="ticket-description pre">{{ ticket.description }}</div>
 
-    <h2>Atividade</h2>
+    <h2 id="atividade">Atividade</h2>
     <ol class="activity">
       {% for update in ticket.updates %}
-        {% if update.kind == 'comentario' %}
+        {% if update.kind in ('comentario', 'interno') %}
           <li>
             {{ avatar(update.author) }}
-            <div class="comment">
-              <p class="comment-head"><strong>{{ update.author }}</strong> <span title="{{ update.created_at | datetime_br }}">{{ update.created_at | time_ago }}</span></p>
+            <div class="comment {{ 'internal' if update.kind == 'interno' }}">
+              <p class="comment-head"><strong>{{ update.author }}</strong> <span title="{{ update.created_at | datetime_br }}">{{ update.created_at | time_ago }}</span>
+                {% if update.kind == 'interno' %}<span class="badge badge-warn">Nota interna</span>{% endif %}</p>
               <div class="comment-body pre">{{ update.message }}</div>
             </div>
           </li>
@@ -37,13 +38,7 @@
       <label class="sr-only" for="message">Comentário</label>
       <textarea id="message" name="message" maxlength="5000" required placeholder="Deixe um comentário: o que foi feito, próximo passo, retorno do usuário"></textarea>
       <div class="composer-foot">
-        {% if tech_name %}
-          <span class="muted small">Comentando como <strong>{{ tech_name }}</strong></span>
-          <input type="hidden" name="author" value="{{ tech_name }}">
-        {% else %}
-          <label class="sr-only" for="author">Seu nome</label>
-          <input id="author" name="author" maxlength="100" required placeholder="Seu nome">
-        {% endif %}
+        <label class="check"><input type="checkbox" name="internal" value="1"> Nota interna <span class="muted">(o solicitante não vê)</span></label>
         <button type="submit" class="button primary">Comentar</button>
       </div>
     </form>
@@ -53,9 +48,6 @@
     <p class="prop-title mono">{{ key }} · {{ ticket.category }}</p>
     <form method="post" action="{{ url_for('web.update_ticket', ticket_id=ticket.id) }}" id="propriedades">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      {% if not tech_name %}
-        <div class="prop"><span>Seu nome</span><input name="author" maxlength="100" required placeholder="Obrigatório"></div>
-      {% endif %}
       <div class="prop">
         <span>Status</span>
         <span class="select"><select name="status" data-autosubmit aria-label="Status">
@@ -75,12 +67,11 @@
       <noscript><button type="submit" class="button small">Aplicar</button></noscript>
     </form>
 
-    {% if tech_name %}
     <div class="quick-actions">
-      {% if ticket.technician != tech_name %}
+      {% if ticket.technician != current_user.name %}
         <form method="post" action="{{ url_for('web.update_ticket', ticket_id=ticket.id) }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <input type="hidden" name="technician" value="{{ tech_name }}">
+          <input type="hidden" name="technician" value="{{ current_user.name }}">
           {% if ticket.status == 'Aberto' %}<input type="hidden" name="status" value="Em andamento">{% endif %}
           <button type="submit" class="button small">Assumir</button>
         </form>
@@ -99,10 +90,10 @@
         </form>
       {% endif %}
     </div>
-    {% endif %}
 
     <hr class="prop-divider">
-    <div class="prop"><span>Solicitante</span><span>{{ ticket.requester or '—' }}</span></div>
+    <div class="prop"><span>Solicitante</span><span>{{ ticket.requester or '—' }}{% if requester_user %} <span class="muted small mono">@{{ requester_user.username }}</span>{% endif %}</span></div>
+    {% if requester_user %}<div class="prop"><span>Origem</span><span><span class="badge badge-accent">Portal do usuário</span></span></div>{% endif %}
     <div class="prop"><span>Aberto</span><span title="{{ ticket.created_at | datetime_br }}">{{ ticket.created_at | time_ago }}</span></div>
     <div class="prop"><span>Atualizado</span><span title="{{ ticket.updated_at | datetime_br }}">{{ ticket.updated_at | time_ago }}</span></div>
     {% if ticket.closed_at %}<div class="prop"><span>Encerrado</span><span>{{ ticket.closed_at | datetime_br }}</span></div>{% endif %}

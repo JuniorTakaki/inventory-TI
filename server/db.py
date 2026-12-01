@@ -10,6 +10,8 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+from werkzeug.security import check_password_hash, generate_password_hash
+
 from server.history import MANUAL_LABELS, detect_changes
 
 logger = logging.getLogger(__name__)
@@ -71,6 +73,9 @@ TICKET_PRIORITIES = ["Baixa", "Média", "Alta", "Crítica"]
 TICKET_CATEGORIES = ["Hardware", "Software", "Rede", "Acesso e contas", "Periféricos", "Outro"]
 TICKET_PREFIX = "TK"
 
+# Perfis: "suporte" usa o painel completo; "usuario" só abre e acompanha os próprios chamados.
+ROLES = {"suporte": "Suporte", "usuario": "Usuário"}
+
 
 def ticket_key(ticket_id) -> str:
     """Identificador exibido do ticket, no estilo TK-12."""
@@ -116,6 +121,20 @@ CREATE TABLE IF NOT EXISTS tickets (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     closed_at TEXT
+)
+"""
+
+USERS_DDL = """
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    name TEXT NOT NULL,
+    email TEXT,
+    role TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    last_login TEXT
 )
 """
 
@@ -168,8 +187,12 @@ def init_db(db_path) -> None:
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     with connect(db_path) as conn:
         conn.execute(_assets_ddl())
-        for ddl in (MAINTENANCE_DDL, HISTORY_DDL, TICKETS_DDL, TICKET_UPDATES_DDL, *INDEXES):
+        for ddl in (MAINTENANCE_DDL, HISTORY_DDL, USERS_DDL, TICKETS_DDL, TICKET_UPDATES_DDL, *INDEXES):
             conn.execute(ddl)
+        ticket_columns = {row["name"] for row in conn.execute("PRAGMA table_info(tickets)")}
+        if "requester_user_id" not in ticket_columns:  # bancos criados antes do portal do usuário
+            conn.execute("ALTER TABLE tickets ADD COLUMN requester_user_id INTEGER REFERENCES users (id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_tickets_requester ON tickets (requester_user_id, status)")
         existing = {row["name"] for row in conn.execute("PRAGMA table_info(assets)")}
         for name, kind in {**HARDWARE_COLUMNS, **MANUAL_COLUMNS}.items():
             if name not in existing:
@@ -398,7 +421,8 @@ def _add_ticket_update(conn, ticket_id: int, author: str, kind: str, message: st
 
 def create_ticket(db_path, *, title: str, description: str, category: str = "Outro", priority: str = "Média",
                   asset_hostname: str | None = None, technician: str | None = None,
-                  requester: str | None = None, author: str = "painel") -> int:
+                  requester: str | None = None, author: str = "painel",
+                  requester_user_id: int | None = None) -> int:
     """Abre um ticket, opcionalmente vinculado a um device. Retorna o número do ticket."""
     if category not in TICKET_CATEGORIES:
         raise ValueError(f"Categoria inválida: {category}")
@@ -412,8 +436,9 @@ def create_ticket(db_path, *, title: str, description: str, category: str = "Out
             raise LookupError(f"Device não encontrado: {asset_hostname}")
         cursor = conn.execute(
             "INSERT INTO tickets (asset_hostname, title, description, category, priority, status, technician, "
-            "requester, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'Aberto', ?, ?, ?, ?)",
-            (asset_hostname or None, title, description, category, priority, technician, requester, now, now),
+            "requester, requester_user_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'Aberto', ?, ?, ?, ?, ?)",
+            (asset_hostname or None, title, description, category, priority, technician, requester,
+             requester_user_id, now, now),
         )
         ticket_id = cursor.lastrowid
         _add_ticket_update(conn, ticket_id, author, "sistema", "Ticket aberto.", now)
@@ -424,7 +449,7 @@ def create_ticket(db_path, *, title: str, description: str, category: str = "Out
 
 
 def list_tickets(db_path, *, scope: str = "abertos", priority: str = "", search: str = "",
-                 hostname: str = "") -> list[dict]:
+                 hostname: str = "", requester_user_id: int | None = None) -> list[dict]:
     """Lista tickets. scope: 'abertos', 'encerrados', 'todos' ou um status específico."""
     where, params = [], []
     if scope == "abertos":
@@ -442,6 +467,9 @@ def list_tickets(db_path, *, scope: str = "abertos", priority: str = "", search:
     if hostname:
         where.append("t.asset_hostname = ?")
         params.append(hostname)
+    if requester_user_id is not None:
+        where.append("t.requester_user_id = ?")
+        params.append(requester_user_id)
     if search:
         where.append("(t.title LIKE ? OR t.asset_hostname LIKE ? OR t.requester LIKE ? OR CAST(t.id AS TEXT) = ?)")
         number = search.upper().removeprefix(f"{TICKET_PREFIX}-").lstrip("#")
@@ -456,7 +484,8 @@ def list_tickets(db_path, *, scope: str = "abertos", priority: str = "", search:
         return [dict(row) for row in conn.execute(sql, params)]
 
 
-def get_ticket(db_path, ticket_id: int) -> dict | None:
+def get_ticket(db_path, ticket_id: int, *, include_internal: bool = True) -> dict | None:
+    """Ticket com a linha do tempo. include_internal=False esconde as notas internas (portal do usuário)."""
     with connect(db_path) as conn:
         row = conn.execute(
             "SELECT t.*, a.device_model, a.status AS asset_status, a.usuario_designado, a.logged_user "
@@ -466,15 +495,16 @@ def get_ticket(db_path, ticket_id: int) -> dict | None:
         if row is None:
             return None
         ticket = dict(row)
-        ticket["updates"] = [dict(r) for r in conn.execute(
+        updates = [dict(r) for r in conn.execute(
             "SELECT created_at, author, kind, message FROM ticket_updates WHERE ticket_id = ? "
             "ORDER BY created_at, id", (ticket_id,),
         )]
+        ticket["updates"] = updates if include_internal else [u for u in updates if u["kind"] != "interno"]
     return ticket
 
 
 def update_ticket(db_path, ticket_id: int, *, author: str, message: str = "", status: str = "",
-                  priority: str = "", technician: str | None = None) -> None:
+                  priority: str = "", technician: str | None = None, internal: bool = False) -> None:
     """Registra comentário e/ou mudanças de status, prioridade e técnico, com histórico de cada uma."""
     if status and status not in TICKET_STATUSES:
         raise ValueError(f"Status inválido: {status}")
@@ -510,7 +540,7 @@ def update_ticket(db_path, ticket_id: int, *, author: str, message: str = "", st
                             f"{ticket_key(ticket_id)}: {before} → {after}", field="ticket", old=before, new=after,
                             source=author)
         if message:
-            _add_ticket_update(conn, ticket_id, author, "comentario", message, now)
+            _add_ticket_update(conn, ticket_id, author, "interno" if internal else "comentario", message, now)
 
 
 def open_ticket_counts(db_path) -> dict[str, int]:
@@ -519,3 +549,101 @@ def open_ticket_counts(db_path) -> dict[str, int]:
     sql = f"SELECT asset_hostname, COUNT(*) AS total FROM tickets WHERE {cond} GROUP BY asset_hostname"  # nosec B608
     with connect(db_path) as conn:
         return {row["asset_hostname"]: row["total"] for row in conn.execute(sql, TICKET_OPEN_STATUSES)}
+
+
+# ---------------------------------------------------------------- usuários
+
+MIN_PASSWORD_LENGTH = 8
+
+
+def _public_user(row) -> dict | None:
+    if row is None:
+        return None
+    user = dict(row)
+    user.pop("password_hash", None)  # o hash nunca sai deste módulo
+    return user
+
+
+def count_users(db_path) -> int:
+    with connect(db_path) as conn:
+        return conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+
+
+def create_user(db_path, *, username: str, name: str, password: str, role: str, email: str | None = None) -> int:
+    if role not in ROLES:
+        raise ValueError(f"Perfil inválido: {role}")
+    if len(password) < MIN_PASSWORD_LENGTH:
+        raise ValueError(f"A senha precisa de pelo menos {MIN_PASSWORD_LENGTH} caracteres.")
+    with connect(db_path) as conn:
+        if conn.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
+            raise ValueError(f"O usuário {username} já existe.")
+        cursor = conn.execute(
+            "INSERT INTO users (username, name, email, role, password_hash, active, created_at) "
+            "VALUES (?, ?, ?, ?, ?, 1, ?)",
+            (username, name, email or None, role, generate_password_hash(password), _now()),
+        )
+        return cursor.lastrowid
+
+
+def get_user(db_path, user_id: int) -> dict | None:
+    with connect(db_path) as conn:
+        return _public_user(conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone())
+
+
+def list_users(db_path) -> list[dict]:
+    with connect(db_path) as conn:
+        rows = conn.execute("SELECT * FROM users ORDER BY active DESC, role, name").fetchall()
+        cond = f"requester_user_id IS NOT NULL AND status IN ({_open_placeholders()})"  # só placeholders
+        sql = f"SELECT requester_user_id, COUNT(*) FROM tickets WHERE {cond} GROUP BY requester_user_id"  # nosec B608
+        open_counts = dict(conn.execute(sql, TICKET_OPEN_STATUSES).fetchall())
+    users = [_public_user(row) for row in rows]
+    for user in users:
+        user["open_tickets"] = open_counts.get(user["id"], 0)
+    return users
+
+
+def authenticate(db_path, username: str, password: str) -> dict | None:
+    """Confere usuário e senha. Usuário inativo não entra."""
+    with connect(db_path) as conn:
+        row = conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+        if row is None:
+            check_password_hash(generate_password_hash("x"), password)  # tempo parecido com o caso real
+            return None
+        if not row["active"] or not check_password_hash(row["password_hash"], password):
+            return None
+        conn.execute("UPDATE users SET last_login = ? WHERE id = ?", (_now(), row["id"]))
+    return _public_user(row)
+
+
+def set_password(db_path, user_id: int, password: str) -> None:
+    if len(password) < MIN_PASSWORD_LENGTH:
+        raise ValueError(f"A senha precisa de pelo menos {MIN_PASSWORD_LENGTH} caracteres.")
+    with connect(db_path) as conn:
+        cursor = conn.execute("UPDATE users SET password_hash = ? WHERE id = ?",
+                              (generate_password_hash(password), user_id))
+        if cursor.rowcount == 0:
+            raise LookupError("Usuário não encontrado.")
+
+
+def check_password(db_path, user_id: int, password: str) -> bool:
+    with connect(db_path) as conn:
+        row = conn.execute("SELECT password_hash FROM users WHERE id = ?", (user_id,)).fetchone()
+    return bool(row) and check_password_hash(row["password_hash"], password)
+
+
+def set_user_active(db_path, user_id: int, active: bool) -> None:
+    with connect(db_path) as conn:
+        cursor = conn.execute("UPDATE users SET active = ? WHERE id = ?", (1 if active else 0, user_id))
+        if cursor.rowcount == 0:
+            raise LookupError("Usuário não encontrado.")
+
+
+def user_devices(db_path, user: dict) -> list[dict]:
+    """Devices ligados ao usuário: designados a ele ou com ele logado na última coleta."""
+    with connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT hostname, device_model FROM assets WHERE logged_user = ? COLLATE NOCASE "
+            "OR usuario_designado = ? COLLATE NOCASE ORDER BY hostname",
+            (user["username"], user["name"]),
+        )
+        return [dict(row) for row in rows]

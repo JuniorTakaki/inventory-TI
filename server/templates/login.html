@@ -3,13 +3,15 @@
 {% block content %}
 <section class="login">
   <p class="brand"><span class="brand-mark" aria-hidden="true"></span>Inventário de TI</p>
-  <h1>Entrar no painel</h1>
-  <p class="muted">Ativos, tickets e histórico de cada máquina.</p>
+  <h1>Entrar</h1>
+  <p class="muted">Suporte e usuários entram pelo mesmo lugar.</p>
   {% if error %}<div class="flash flash-error" role="alert">{{ error }}</div>{% endif %}
   <form method="post" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label for="username">Usuário</label>
+    <input id="username" name="username" autocomplete="username" required autofocus value="{{ username or '' }}">
     <label for="password">Senha</label>
-    <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
     <button type="submit" class="button primary">Entrar</button>
   </form>
 </section>

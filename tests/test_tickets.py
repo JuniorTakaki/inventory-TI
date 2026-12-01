@@ -101,7 +101,7 @@ def test_lista_e_filtra_tickets(db_path, asset):
 def web(client, auth, payload):
     client.post("/api/inventory", json=payload, headers=auth)
     set_csrf(client)
-    client.post("/login", data={"password": WEB_PASSWORD, "csrf_token": CSRF})
+    client.post("/login", data={"username": "admin", "password": WEB_PASSWORD, "csrf_token": CSRF})
     set_csrf(client)
     return client
 
@@ -146,23 +146,23 @@ def test_device_mostra_seus_tickets_e_historico(web, db_path):
 def test_atualiza_ticket_pelo_painel(web, db_path):
     ticket_id = db.create_ticket(db_path, title="Wi-Fi caindo", description="x", asset_hostname="PC-TESTE-01")
     response = web.post(f"/tickets/{ticket_id}/atualizar", data={
-        "csrf_token": CSRF, "author": "Takaki", "message": "Driver atualizado", "status": "Resolvido",
+        "csrf_token": CSRF, "author": "Alguém Inventado", "message": "Driver atualizado", "status": "Resolvido",
         "priority": "Média", "technician": "Takaki",
     })
     assert response.status_code == 302
     ticket = db.get_ticket(db_path, ticket_id)
     assert ticket["status"] == "Resolvido"
-    html = web.get(f"/tickets/{ticket_id}").get_data(as_text=True)
-    assert "Driver atualizado" in html
-    assert 'value="Takaki"' in html  # nome lembrado para a próxima atualização
+    assert {u["author"] for u in ticket["updates"][1:]} == {"Administrador"}  # autor é sempre quem está logado
+    assert "Driver atualizado" in web.get(f"/tickets/{ticket_id}").get_data(as_text=True)
 
 
-def test_atualizacao_sem_nome_e_recusada(web, db_path):
+def test_nota_interna_aparece_so_para_o_suporte(web, db_path):
     ticket_id = db.create_ticket(db_path, title="Impressora", description="x")
-    web.post(f"/tickets/{ticket_id}/atualizar", data={"csrf_token": CSRF, "message": "oi", "status": "Aberto"})
-    html = web.get(f"/tickets/{ticket_id}").get_data(as_text=True)
-    assert "Seu nome: campo obrigatório" in html
-    assert len(db.get_ticket(db_path, ticket_id)["updates"]) == 1
+    web.post(f"/tickets/{ticket_id}/atualizar", data={"csrf_token": CSRF, "message": "Senha do admin: na pasta X",
+                                                      "internal": "1"})
+    assert db.get_ticket(db_path, ticket_id)["updates"][-1]["kind"] == "interno"
+    assert "Nota interna" in web.get(f"/tickets/{ticket_id}").get_data(as_text=True)
+    assert db.get_ticket(db_path, ticket_id, include_internal=False)["updates"][-1]["kind"] != "interno"
 
 
 def test_titulo_de_ticket_e_escapado(web, db_path):
@@ -224,19 +224,16 @@ def test_lista_agrupa_por_status(web, db_path):
     assert f"TK-{andamento}" in html
 
 
-def test_acoes_rapidas_usam_o_nome_lembrado(web, db_path):
+def test_acoes_rapidas_usam_o_usuario_logado(web, db_path):
     ticket_id = db.create_ticket(db_path, title="Monitor sem imagem", description="x")
-    web.post(f"/tickets/{ticket_id}/atualizar", data={"csrf_token": CSRF, "author": "Takaki", "message": "Vou olhar"})
-
     page = web.get(f"/tickets/{ticket_id}").get_data(as_text=True)
-    assert "Comentando como" in page and "Assumir" in page
+    assert "Assumir" in page and "Resolver" in page
 
-    # "Assumir": só técnico (e status) no formulário, sem campo de nome
     web.post(f"/tickets/{ticket_id}/atualizar",
-             data={"csrf_token": CSRF, "technician": "Takaki", "status": "Em andamento"})
+             data={"csrf_token": CSRF, "technician": "Administrador", "status": "Em andamento"})
     ticket = db.get_ticket(db_path, ticket_id)
-    assert (ticket["technician"], ticket["status"]) == ("Takaki", "Em andamento")
-    assert ticket["updates"][-1]["author"] == "Takaki"
+    assert (ticket["technician"], ticket["status"]) == ("Administrador", "Em andamento")
+    assert ticket["updates"][-1]["author"] == "Administrador"
 
     web.post(f"/tickets/{ticket_id}/atualizar", data={"csrf_token": CSRF, "status": "Resolvido"})
     assert db.get_ticket(db_path, ticket_id)["status"] == "Resolvido"

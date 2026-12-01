@@ -2,7 +2,9 @@
 import re
 from datetime import date
 
-from server.db import HARDWARE_COLUMNS, TICKET_CATEGORIES, TICKET_PRIORITIES, TICKET_STATUSES
+from server.db import (
+    HARDWARE_COLUMNS, MIN_PASSWORD_LENGTH, ROLES, TICKET_CATEGORIES, TICKET_PRIORITIES, TICKET_STATUSES,
+)
 from server.history import MANUAL_LABELS
 
 HOSTNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$")
@@ -137,11 +139,14 @@ def validate_ticket_form(form) -> dict:
 
 
 def validate_ticket_update(form) -> dict:
-    """Valida a atualização de um ticket: comentário e/ou mudança de status, prioridade e técnico."""
+    """Valida a atualização de um ticket: comentário e/ou mudança de status, prioridade e técnico.
+
+    O autor não vem do formulário: é sempre o usuário logado.
+    """
     errors: list[str] = []
     clean = {
-        "author": _text(form, "author", "Seu nome", errors, required=True, maximum=100),
         "message": _text(form, "message", "Comentário", errors, maximum=5000),
+        "internal": form.get("internal") in ("1", "on", "true"),
         # Sem o campo no formulário, o técnico atual é mantido (None = não alterar)
         "technician": _text(form, "technician", "Técnico", errors, maximum=100) if "technician" in form else None,
         "status": (form.get("status") or "").strip(),
@@ -154,3 +159,44 @@ def validate_ticket_update(form) -> dict:
     if errors:
         raise ValidationError(errors)
     return clean
+
+
+USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{2,49}$")
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def validate_user_form(form) -> dict:
+    """Cadastro de usuário pelo suporte."""
+    errors: list[str] = []
+    username = (form.get("username") or "").strip().lower()
+    if not USERNAME_RE.match(username):
+        errors.append("Usuário: use de 3 a 50 caracteres, só letras minúsculas, números, ponto, hífen ou _.")
+    clean = {
+        "username": username,
+        "name": _text(form, "name", "Nome", errors, required=True, minimum=2, maximum=100),
+        "email": _text(form, "email", "E-mail", errors, maximum=200) or None,
+        "role": (form.get("role") or "").strip(),
+        "password": form.get("password") or "",
+    }
+    if clean["email"] and not EMAIL_RE.match(clean["email"]):
+        errors.append("E-mail: informe um endereço válido.")
+    if clean["role"] not in ROLES:
+        errors.append("Perfil inválido.")
+    if len(clean["password"]) < MIN_PASSWORD_LENGTH:
+        errors.append(f"Senha: use pelo menos {MIN_PASSWORD_LENGTH} caracteres.")
+    if errors:
+        raise ValidationError(errors)
+    return clean
+
+
+def validate_password_change(form) -> str:
+    """Troca de senha: confirmação igual e tamanho mínimo. Devolve a senha nova."""
+    new, confirm = form.get("new_password") or "", form.get("confirm_password") or ""
+    errors = []
+    if len(new) < MIN_PASSWORD_LENGTH:
+        errors.append(f"A senha nova precisa de pelo menos {MIN_PASSWORD_LENGTH} caracteres.")
+    if new != confirm:
+        errors.append("A confirmação não é igual à senha nova.")
+    if errors:
+        raise ValidationError(errors)
+    return new
