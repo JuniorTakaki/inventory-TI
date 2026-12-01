@@ -42,6 +42,15 @@ def test_admin_inicial_criado_uma_vez(db_path):
     assert db.authenticate(db_path, "admin", WEB_PASSWORD)  # a segunda senha não substituiu a primeira
 
 
+def test_admin_criado_mesmo_com_usuarios_comuns_ja_cadastrados(db_path):
+    """Se só existem usuários comuns, o suporte inicial ainda é criado (ninguém fica trancado fora)."""
+    db.init_db(db_path)
+    db.create_user(db_path, username="teste", name="Teste", password="teste1234", role="usuario")
+    create_app(Settings(db_path=db_path, api_token=TOKEN, web_password=WEB_PASSWORD))
+    assert db.authenticate(db_path, "admin", WEB_PASSWORD)["role"] == "suporte"
+    assert db.authenticate(db_path, "teste", "teste1234")["role"] == "usuario"
+
+
 def test_senha_guardada_como_hash(app, db_path):
     with db.connect(db_path) as conn:
         stored = conn.execute("SELECT password_hash FROM users WHERE username = 'admin'").fetchone()[0]

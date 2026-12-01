@@ -569,6 +569,11 @@ def count_users(db_path) -> int:
         return conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
 
 
+def has_active_support(db_path) -> bool:
+    with connect(db_path) as conn:
+        return conn.execute("SELECT 1 FROM users WHERE role = 'suporte' AND active = 1").fetchone() is not None
+
+
 def create_user(db_path, *, username: str, name: str, password: str, role: str, email: str | None = None) -> int:
     if role not in ROLES:
         raise ValueError(f"Perfil inválido: {role}")

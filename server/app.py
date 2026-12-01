@@ -57,12 +57,17 @@ def create_app(settings: Settings | None = None) -> Flask:
     db_path = settings.db_path
     expected_token = settings.api_token.encode()
 
-    if db.count_users(db_path) == 0 and settings.web_password:
-        # Primeiro acesso: cria o usuário de suporte inicial com a senha do .env
-        db.create_user(db_path, username=settings.admin_user, name="Administrador",
-                       password=settings.web_password, role="suporte")
-        logger.warning("Usuário de suporte '%s' criado com a senha de INVENTORY_WEB_PASSWORD. "
-                       "Troque a senha em Minha conta.", settings.admin_user)
+    if settings.web_password and not db.has_active_support(db_path):
+        # Sem nenhum suporte ativo (primeiro acesso, ou só usuários comuns cadastrados): cria o suporte
+        # inicial com a senha do .env, para ninguém ficar trancado fora do painel.
+        try:
+            db.create_user(db_path, username=settings.admin_user, name="Administrador",
+                           password=settings.web_password, role="suporte")
+        except ValueError as exc:
+            logger.error("Não foi possível criar o suporte inicial '%s': %s", settings.admin_user, exc)
+        else:
+            logger.warning("Usuário de suporte '%s' criado com a senha de INVENTORY_WEB_PASSWORD. "
+                           "Troque a senha em Minha conta.", settings.admin_user)
     if db.count_users(db_path) > 0:
         app.register_blueprint(create_web_blueprint(db_path))
     else:
