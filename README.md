@@ -33,6 +33,42 @@ do Windows.
 Campos administrativos (patrimônio, fornecedor, custo, garantia, local, status) são da equipe de TI,
 editados pelo painel: **a coleta automática nunca sobrescreve esses campos**.
 
+## Agente como executável
+
+O agente é empacotado com o **PyInstaller** num único `inventory-agent.exe`, que roda sem Python.
+
+**Gerar o executável** (no Windows, na raiz do projeto, com o `.venv` ativado):
+
+```powershell
+.\scripts\build-agent.ps1        # gera dist\inventory-agent.exe
+```
+
+O GitHub Actions também gera o executável a cada push (artefato `inventory-agent-windows`) e, ao
+enviar uma tag `agente-vX.Y.Z`, publica uma **release** com o `.exe` e o checksum SHA-256.
+
+**Instalar numa máquina** (terminal como administrador):
+
+```powershell
+mkdir "C:\Program Files\InventarioTI"
+# copie inventory-agent.exe para essa pasta e crie o agent.env a partir do agent.env.example
+cd "C:\Program Files\InventarioTI"
+.\inventory-agent.exe --dry-run                          # confere a coleta
+.\inventory-agent.exe --instalar-agendamento --intervalo 4
+```
+
+O `--instalar-agendamento`:
+- cria a tarefa `\InventarioTI\Agente` no Agendador do Windows, rodando como **SYSTEM** a cada N horas
+- restringe as permissões do `agent.env` (que guarda o token) a SYSTEM e administradores
+- dispara a primeira coleta na hora; o resultado fica em `agent.log`, na mesma pasta
+
+Para desinstalar: `.\inventory-agent.exe --remover-agendamento`.
+
+Mesmo rodando como SYSTEM, o agente registra **quem está usando a máquina** (usuário da sessão, via
+WMI), para o histórico de rodízio de usuários continuar correto.
+
+> Executáveis gerados pelo PyInstaller às vezes são marcados por antivírus (falso positivo). Em
+> produção, o ideal é assinar o `.exe` com um certificado de assinatura de código.
+
 ## Painel web
 
 - Métricas: total de ativos, em manutenção, disco acima de 90% e máquinas sem coleta há 7+ dias
@@ -118,6 +154,9 @@ python -m server
 
 ### 3. Agente (em cada máquina)
 
+Nas máquinas, use o **executável** (não precisa de Python instalado). Veja
+[Agente como executável](#agente-como-executável). Para desenvolvimento:
+
 ```bash
 pip install -r requirements-agent.txt
 python -m agent --dry-run   # só mostra o que foi coletado
@@ -186,13 +225,14 @@ O pipeline do GitHub Actions roda a cada push e pull request:
 2. **Bandit**: análise estática de segurança
 3. **pip-audit**: vulnerabilidades conhecidas nas dependências
 4. **pytest**: testes da API, do painel, dos tickets, do histórico, do banco e do agente
-5. **Coleta real no Windows** com WMI
+5. **Coleta real no Windows** com WMI, rodando como script e como **executável** gerado pelo PyInstaller
 6. **Build da imagem Docker** e smoke test (`/health`, recusa sem token e página de login)
 
 ## Estrutura
 
 ```
-agent/      coletor e envio para a API
+agent/      coletor, envio para a API, configuração e agendamento do executável
+scripts/    build do executável (build-agent.ps1)
 server/     API, painel web, tickets, histórico (history.py), banco, validação e relatório
 tests/      pytest
 docs/       imagens do README

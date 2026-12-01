@@ -55,6 +55,41 @@ jobs:
       - name: Coletar sem enviar
         run: python -m agent --dry-run
 
+  agente-exe:
+    name: Executável do agente (PyInstaller)
+    needs: qualidade
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Gerar o executável
+        shell: pwsh
+        run: ./scripts/build-agent.ps1
+
+      - name: Testar o executável (coleta real, sem enviar)
+        shell: pwsh
+        run: |
+          ./dist/inventory-agent.exe --dry-run > coleta.json
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $coleta = Get-Content coleta.json -Raw | ConvertFrom-Json
+          if (-not $coleta.hostname) { throw "A coleta não trouxe o hostname" }
+          Write-Host "Coleta OK: $($coleta.hostname) - $($coleta.os)"
+
+      - name: Guardar o executável como artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: inventory-agent-windows
+          path: |
+            dist/inventory-agent.exe
+            dist/agent.env.example
+          retention-days: 30
+
   docker:
     name: Build e smoke test da imagem
     needs: qualidade
