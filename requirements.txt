@@ -1,7 +1,0 @@
-# Dependências do Servidor
-flask
-
-# Dependências do Coletor
-requests
-psutil
-WMI; platform_system == "Windows" # Só instala wmi no Windows

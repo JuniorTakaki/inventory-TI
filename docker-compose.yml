@@ -1,0 +1,13 @@
+services:
+  api:
+    build: .
+    container_name: inventory-api
+    env_file: .env
+    ports:
+      - "5000:5000"
+    volumes:
+      - inventory-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  inventory-data:
