@@ -174,3 +174,44 @@ textarea { resize: vertical; }
   .form-grid { grid-template-columns: 1fr; }
   .container { padding: 1rem; }
 }
+
+/* ---------- tickets e histórico ---------- */
+.metrics { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.metric-link { display: block; color: inherit; }
+.metric-link:hover { border-color: var(--accent); text-decoration: none; }
+.metric-value.accent { color: var(--accent); }
+.badge-accent { background: #0b3440; color: var(--accent); }
+.ok { color: var(--ok); }
+
+.page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; }
+.asset-meta .button { padding: .35rem .8rem; font-size: .85rem; }
+.title-cell { white-space: normal; min-width: 260px; }
+.narrow { max-width: 760px; }
+.full { grid-column: 1 / -1; }
+.pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.ticket-list { list-style: none; margin: 0 0 .8rem; padding: 0; }
+.ticket-list li { display: flex; justify-content: space-between; gap: .75rem; align-items: center; padding: .55rem 0; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.ticket-list a { color: var(--text-strong); }
+.ticket-tags { display: flex; gap: .4rem; align-items: center; }
+
+.chips { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: .9rem; }
+.chip { background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: .2rem .75rem; font: inherit; font-size: .8rem; cursor: pointer; }
+.chip:hover { color: var(--text-strong); }
+.chip.active { background: #0b3440; color: var(--accent); border-color: #155868; }
+.timeline.history { max-height: 460px; overflow-y: auto; padding-right: .25rem; }
+.timeline li[hidden] { display: none; }
+.timeline .cat-hardware::before { background: #a78bfa; }
+.timeline .cat-usuario::before { background: var(--warn); }
+.timeline .cat-software::before { background: var(--ok); }
+.timeline .cat-rede::before { background: var(--info); }
+.timeline .cat-administrativo::before, .timeline .cat-cadastro::before { background: var(--muted); }
+.timeline .cat-ticket::before, .timeline .kind-comentario::before { background: var(--accent); }
+.timeline .kind-alteracao::before, .timeline .kind-sistema::before { background: var(--muted); }
+details summary { cursor: pointer; color: var(--accent); margin: .2rem 0; }
+
+.ticket-layout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: .9rem; align-items: start; }
+.ticket-layout .card + .card { margin-top: .9rem; }
+
+@media (max-width: 1100px) { .metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 900px) { .ticket-layout { grid-template-columns: 1fr; } .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

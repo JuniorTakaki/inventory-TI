@@ -5,6 +5,10 @@
     <p class="metric-label">Total de ativos</p>
     <p class="metric-value">{{ stats.total }}</p>
   </div>
+  <a class="metric metric-link" href="{{ url_for('web.tickets') }}">
+    <p class="metric-label">Tickets abertos</p>
+    <p class="metric-value {{ 'accent' if stats.open_tickets }}">{{ stats.open_tickets }}</p>
+  </a>
   <div class="metric">
     <p class="metric-label">Em manutenção</p>
     <p class="metric-value {{ 'warn' if stats.maintenance }}">{{ stats.maintenance }}</p>
@@ -37,7 +41,7 @@
 <div class="table-wrap">
   <table class="assets">
     <thead>
-      <tr><th>Hostname</th><th>Modelo</th><th>Status</th><th>Usuário</th><th>Disco</th><th>Última coleta</th></tr>
+      <tr><th>Hostname</th><th>Modelo</th><th>Status</th><th>Usuário</th><th>Disco</th><th>Tickets</th><th>Última coleta</th></tr>
     </thead>
     <tbody>
       {% for row in rows %}
@@ -54,6 +58,10 @@
             </span>
             <span class="bar-label {{ 'danger' if row.max_disk_percent >= disk_alert }}">{{ row.max_disk_percent | round | int }}%</span>
           {% else %}—{% endif %}
+        </td>
+        <td>
+          {% set open_count = open_counts.get(row.hostname, 0) %}
+          {% if open_count %}<span class="badge badge-accent">{{ open_count }} aberto{{ 's' if open_count > 1 }}</span>{% else %}<span class="muted">—</span>{% endif %}
         </td>
         <td class="{{ 'warn' if row.last_updated | is_stale }}">{{ row.last_updated | time_ago }}</td>
       </tr>

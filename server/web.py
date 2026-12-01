@@ -9,19 +9,32 @@ from urllib.parse import urlparse
 from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
 
 from server import db
-from server.validation import ValidationError, validate_manual_fields
+from server.history import CATEGORY_LABELS
+from server.validation import (
+    ValidationError, validate_manual_fields, validate_ticket_form, validate_ticket_update,
+)
 
 MAX_LOGIN_FAILURES = 5
 LOCK_SECONDS = 600
 STALE_DAYS = 7
 DISK_ALERT_PERCENT = 90
 
-STATUS_CLASSES = {
+# Cor do selo para status de ativo, status de ticket e prioridade
+BADGE_CLASSES = {
     "Em uso": "ok",
     "Em manutenção": "warn",
     "Em estoque": "info",
     "Danificado": "danger",
     "Descartado": "muted",
+    "Aberto": "info",
+    "Em andamento": "accent",
+    "Aguardando": "warn",
+    "Resolvido": "ok",
+    "Fechado": "muted",
+    "Baixa": "muted",
+    "Média": "info",
+    "Alta": "warn",
+    "Crítica": "danger",
 }
 
 
@@ -76,8 +89,9 @@ def safe_next(target: str | None) -> str:
     return url_for("web.dashboard")
 
 
-def compute_stats(rows: list[dict]) -> dict:
+def compute_stats(rows: list[dict], open_tickets: int = 0) -> dict:
     return {
+        "open_tickets": open_tickets,
         "total": len(rows),
         "maintenance": sum(1 for r in rows if r["status"] == "Em manutenção"),
         "disk_alert": sum(1 for r in rows if (r["max_disk_percent"] or 0) >= DISK_ALERT_PERCENT),
@@ -119,7 +133,15 @@ def create_web_blueprint(db_path, password: str) -> Blueprint:
 
     @bp.app_context_processor
     def inject_helpers():
-        return {"csrf_token": csrf_token, "status_class": lambda s: STATUS_CLASSES.get(s, "muted")}
+        return {
+            "csrf_token": csrf_token,
+            "status_class": lambda value: BADGE_CLASSES.get(value, "muted"),
+            "category_labels": CATEGORY_LABELS,
+        }
+
+    def remember_name(name: str) -> None:
+        if name:
+            session["tech_name"] = name[:100]
 
     bp.add_app_template_filter(time_ago, "time_ago")
     bp.add_app_template_filter(format_datetime, "datetime_br")
@@ -162,9 +184,12 @@ def create_web_blueprint(db_path, password: str) -> Blueprint:
             status = ""
         all_rows = db.dashboard_rows(db_path)
         rows = db.dashboard_rows(db_path, search, status) if (search or status) else all_rows
+        open_counts = db.open_ticket_counts(db_path)
+        open_total = len(db.list_tickets(db_path, scope="abertos"))
         return render_template(
-            "dashboard.html", rows=rows, stats=compute_stats(all_rows), search=search, status=status,
-            status_options=db.STATUS_OPTIONS, disk_alert=DISK_ALERT_PERCENT,
+            "dashboard.html", rows=rows, stats=compute_stats(all_rows, open_total), search=search,
+            status=status, status_options=db.STATUS_OPTIONS, disk_alert=DISK_ALERT_PERCENT,
+            open_counts=open_counts,
         )
 
     @bp.get("/ativos/<hostname>")
@@ -173,9 +198,13 @@ def create_web_blueprint(db_path, password: str) -> Blueprint:
         asset = db.get_asset(db_path, hostname)
         if asset is None:
             abort(404, description="Ativo não encontrado.")
+        history = db.get_asset_history(db_path, hostname)
         return render_template(
             "asset.html", asset=asset, logs=db.get_maintenance_logs(db_path, hostname),
             status_options=db.STATUS_OPTIONS, disk_alert=DISK_ALERT_PERCENT,
+            tickets=db.list_tickets(db_path, scope="todos", hostname=hostname),
+            history=history,
+            history_categories=sorted({e["category"] for e in history}, key=list(CATEGORY_LABELS).index),
         )
 
     @bp.post("/ativos/<hostname>/status")
@@ -193,6 +222,7 @@ def create_web_blueprint(db_path, password: str) -> Blueprint:
         except LookupError:
             abort(404, description="Ativo não encontrado.")
         else:
+            remember_name(request.form.get("technician", "").strip())
             flash("Status salvo.", "success")
         return redirect(url_for("web.asset_detail", hostname=hostname) + "#manutencao")
 
@@ -202,7 +232,7 @@ def create_web_blueprint(db_path, password: str) -> Blueprint:
         check_csrf()
         try:
             fields = validate_manual_fields(request.form)
-            db.update_manual_fields(db_path, hostname, fields)
+            db.update_manual_fields(db_path, hostname, fields, source=session.get("tech_name") or "painel")
         except ValidationError as exc:
             for message in exc.errors:
                 flash(message, "error")
@@ -211,5 +241,79 @@ def create_web_blueprint(db_path, password: str) -> Blueprint:
         else:
             flash("Dados administrativos salvos.", "success")
         return redirect(url_for("web.asset_detail", hostname=hostname) + "#administrativo")
+
+    # ------------------------------------------------------------ tickets
+    @bp.get("/tickets")
+    @login_required
+    def tickets():
+        scope = request.args.get("status", "abertos")
+        if scope not in ("abertos", "todos", *db.TICKET_STATUSES):
+            scope = "abertos"
+        priority = request.args.get("priority", "")
+        if priority not in db.TICKET_PRIORITIES:
+            priority = ""
+        search = request.args.get("q", "").strip()[:100]
+        return render_template(
+            "tickets.html", tickets=db.list_tickets(db_path, scope=scope, priority=priority, search=search),
+            scope=scope, priority=priority, search=search,
+            statuses=db.TICKET_STATUSES, priorities=db.TICKET_PRIORITIES,
+        )
+
+    @bp.route("/tickets/novo", methods=["GET", "POST"])
+    @login_required
+    def new_ticket():
+        form = request.form if request.method == "POST" else {
+            "asset_hostname": request.args.get("hostname", ""), "priority": "Média", "category": "Hardware",
+            "technician": session.get("tech_name", ""),
+        }
+        if request.method == "POST":
+            check_csrf()
+            try:
+                data = validate_ticket_form(request.form)
+                author = data["technician"] or session.get("tech_name") or "painel"
+                ticket_id = db.create_ticket(db_path, author=author, **data)
+            except ValidationError as exc:
+                for message in exc.errors:
+                    flash(message, "error")
+            except LookupError as exc:
+                flash(str(exc), "error")
+            else:
+                remember_name(data["technician"] or "")
+                flash(f"Ticket #{ticket_id} aberto.", "success")
+                return redirect(url_for("web.ticket_detail", ticket_id=ticket_id))
+        return render_template(
+            "ticket_new.html", form=form, assets=db.list_assets(db_path),
+            categories=db.TICKET_CATEGORIES, priorities=db.TICKET_PRIORITIES,
+        ), 400 if request.method == "POST" else 200
+
+    @bp.get("/tickets/<int:ticket_id>")
+    @login_required
+    def ticket_detail(ticket_id):
+        ticket = db.get_ticket(db_path, ticket_id)
+        if ticket is None:
+            abort(404, description="Ticket não encontrado.")
+        return render_template(
+            "ticket.html", ticket=ticket, statuses=db.TICKET_STATUSES, priorities=db.TICKET_PRIORITIES,
+            tech_name=session.get("tech_name", ""),
+        )
+
+    @bp.post("/tickets/<int:ticket_id>/atualizar")
+    @login_required
+    def update_ticket(ticket_id):
+        check_csrf()
+        try:
+            data = validate_ticket_update(request.form)
+            db.update_ticket(db_path, ticket_id, **data)
+        except ValidationError as exc:
+            for message in exc.errors:
+                flash(message, "error")
+        except ValueError as exc:
+            flash(str(exc), "error")
+        except LookupError:
+            abort(404, description="Ticket não encontrado.")
+        else:
+            remember_name(data["author"])
+            flash("Ticket atualizado.", "success")
+        return redirect(url_for("web.ticket_detail", ticket_id=ticket_id) + "#atualizar")
 
     return bp

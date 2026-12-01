@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block title %}#{{ ticket.id }} {{ ticket.title }} · Inventário de TI{% endblock %}
+{% block content %}
+<a class="link back" href="{{ url_for('web.tickets') }}">← Tickets</a>
+
+<header class="asset-header">
+  <div>
+    <p class="mono muted">Ticket #{{ ticket.id }} · {{ ticket.category }}</p>
+    <h1>{{ ticket.title }}</h1>
+  </div>
+  <div class="asset-meta">
+    <span class="badge badge-{{ status_class(ticket.priority) }}">{{ ticket.priority }}</span>
+    <span class="badge badge-{{ status_class(ticket.status) }}">{{ ticket.status }}</span>
+  </div>
+</header>
+
+<section class="ticket-layout">
+  <div>
+    <article class="card">
+      <h2>Descrição</h2>
+      <p class="pre">{{ ticket.description }}</p>
+    </article>
+
+    <article class="card">
+      <h2>Linha do tempo</h2>
+      <ol class="timeline">
+        {% for update in ticket.updates %}
+          <li class="kind-{{ update.kind }}">
+            <p class="small muted">{{ update.created_at | datetime_br }} · {{ update.author }}</p>
+            <p class="pre">{{ update.message }}</p>
+          </li>
+        {% endfor %}
+      </ol>
+    </article>
+
+    <article class="card" id="atualizar">
+      <h2>Atualizar ticket</h2>
+      <form method="post" action="{{ url_for('web.update_ticket', ticket_id=ticket.id) }}" class="form-grid">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="full">
+          <label for="message">Comentário <span class="muted">(opcional se mudar algum campo)</span></label>
+          <textarea id="message" name="message" rows="3" maxlength="5000" placeholder="O que foi feito, próximo passo, retorno do usuário"></textarea>
+        </div>
+        <div>
+          <label for="status">Status</label>
+          <select id="status" name="status">
+            {% for option in statuses %}
+              <option value="{{ option }}" {{ 'selected' if option == ticket.status }}>{{ option }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="priority">Prioridade</label>
+          <select id="priority" name="priority">
+            {% for option in priorities %}
+              <option value="{{ option }}" {{ 'selected' if option == ticket.priority }}>{{ option }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="technician">Técnico responsável</label>
+          <input id="technician" name="technician" maxlength="100" value="{{ ticket.technician or '' }}">
+        </div>
+        <div>
+          <label for="author">Seu nome</label>
+          <input id="author" name="author" maxlength="100" required value="{{ tech_name }}">
+        </div>
+        <div class="form-actions"><button type="submit" class="button primary">Salvar atualização</button></div>
+      </form>
+    </article>
+  </div>
+
+  <aside>
+    <article class="card">
+      <h2>Detalhes</h2>
+      <dl>
+        <dt>Solicitante</dt><dd>{{ ticket.requester or '—' }}</dd>
+        <dt>Técnico</dt><dd>{{ ticket.technician or '—' }}</dd>
+        <dt>Aberto</dt><dd>{{ ticket.created_at | datetime_br }}</dd>
+        <dt>Atualizado</dt><dd>{{ ticket.updated_at | time_ago }}</dd>
+        {% if ticket.closed_at %}<dt>Encerrado</dt><dd>{{ ticket.closed_at | datetime_br }}</dd>{% endif %}
+      </dl>
+    </article>
+
+    <article class="card">
+      <h2>Device</h2>
+      {% if ticket.asset_hostname %}
+        <p><a class="mono" href="{{ url_for('web.asset_detail', hostname=ticket.asset_hostname) }}">{{ ticket.asset_hostname }}</a></p>
+        <p class="muted small">{{ ticket.device_model or 'Modelo desconhecido' }}</p>
+        <dl>
+          <dt>Status</dt><dd><span class="badge badge-{{ status_class(ticket.asset_status) }}">{{ ticket.asset_status or '—' }}</span></dd>
+          <dt>Usuário</dt><dd>{{ ticket.usuario_designado or ticket.logged_user or '—' }}</dd>
+        </dl>
+        <a class="link" href="{{ url_for('web.asset_detail', hostname=ticket.asset_hostname) }}#historico">Ver histórico do device →</a>
+      {% else %}
+        <p class="muted">Ticket sem device vinculado.</p>
+      {% endif %}
+    </article>
+  </aside>
+</section>
+{% endblock %}

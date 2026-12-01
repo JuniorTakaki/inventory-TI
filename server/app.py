@@ -14,7 +14,7 @@ from werkzeug.exceptions import HTTPException
 
 from server import db
 from server.config import Settings, load_settings
-from server.validation import ValidationError, validate_inventory
+from server.validation import ValidationError, validate_inventory, validate_ticket_form
 from server.web import create_web_blueprint
 
 logger = logging.getLogger("inventory.api")
@@ -113,7 +113,36 @@ def create_app(settings: Settings | None = None) -> Flask:
         if asset is None:
             return jsonify(status="error", message="Ativo não encontrado."), 404
         asset["maintenance_logs"] = db.get_maintenance_logs(db_path, hostname)
+        asset["tickets"] = db.list_tickets(db_path, scope="todos", hostname=hostname)
+        asset["history"] = db.get_asset_history(db_path, hostname, limit=100)
         return jsonify(asset)
+
+    @app.get("/api/tickets")
+    @require_token
+    def api_list_tickets():
+        return jsonify(tickets=db.list_tickets(
+            db_path, scope=request.args.get("status", "abertos"), hostname=request.args.get("hostname", ""),
+        ))
+
+    @app.post("/api/tickets")
+    @require_token
+    def api_create_ticket():
+        """Permite abrir tickets por automação (ex.: n8n, alertas de monitoramento)."""
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify(status="error", message="O corpo da requisição deve ser um objeto JSON."), 400
+        payload = {k: v for k, v in payload.items() if isinstance(v, str)}
+        if "hostname" in payload:
+            payload.setdefault("asset_hostname", payload["hostname"])
+        try:
+            data = validate_ticket_form(payload)
+            ticket_id = db.create_ticket(db_path, author="api", **data)
+        except ValidationError as exc:
+            return jsonify(status="error", message="Dados inválidos.", errors=exc.errors), 400
+        except LookupError as exc:
+            return jsonify(status="error", message=str(exc)), 404
+        logger.info("Ticket #%s aberto pela API", ticket_id)
+        return jsonify(status="success", id=ticket_id), 201
 
     @app.get("/api/support_status")
     @require_token

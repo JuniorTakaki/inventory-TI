@@ -1,7 +1,7 @@
 """Acesso ao banco SQLite.
 
-Este módulo é a única fonte do schema: a API, a GUI e o relatório usam as mesmas
-funções, então não existe mais uma tabela diferente para cada script.
+Este módulo é a única fonte do schema: a API, o painel e o relatório usam as
+mesmas funções, então não existe uma tabela diferente para cada parte.
 """
 import json
 import logging
@@ -9,6 +9,8 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+
+from server.history import MANUAL_LABELS, detect_changes
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +64,12 @@ SUMMARY_COLUMNS = (
     "usuario_designado", "logged_user", "last_updated",
 )
 
+TICKET_STATUSES = ["Aberto", "Em andamento", "Aguardando", "Resolvido", "Fechado"]
+TICKET_OPEN_STATUSES = ("Aberto", "Em andamento", "Aguardando")
+TICKET_CLOSED_STATUSES = ("Resolvido", "Fechado")
+TICKET_PRIORITIES = ["Baixa", "Média", "Alta", "Crítica"]
+TICKET_CATEGORIES = ["Hardware", "Software", "Rede", "Acesso e contas", "Periféricos", "Outro"]
+
 MAINTENANCE_DDL = """
 CREATE TABLE IF NOT EXISTS maintenance_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -72,6 +80,54 @@ CREATE TABLE IF NOT EXISTS maintenance_logs (
     FOREIGN KEY (asset_hostname) REFERENCES assets (hostname) ON DELETE CASCADE
 )
 """
+
+HISTORY_DDL = """
+CREATE TABLE IF NOT EXISTS asset_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    asset_hostname TEXT NOT NULL REFERENCES assets (hostname) ON DELETE CASCADE,
+    changed_at TEXT NOT NULL,
+    category TEXT NOT NULL,
+    field TEXT,
+    old_value TEXT,
+    new_value TEXT,
+    summary TEXT NOT NULL,
+    source TEXT NOT NULL
+)
+"""
+
+TICKETS_DDL = """
+CREATE TABLE IF NOT EXISTS tickets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    asset_hostname TEXT REFERENCES assets (hostname) ON DELETE SET NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL,
+    category TEXT NOT NULL,
+    priority TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'Aberto',
+    technician TEXT,
+    requester TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    closed_at TEXT
+)
+"""
+
+TICKET_UPDATES_DDL = """
+CREATE TABLE IF NOT EXISTS ticket_updates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticket_id INTEGER NOT NULL REFERENCES tickets (id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    author TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    message TEXT NOT NULL
+)
+"""
+
+INDEXES = (
+    "CREATE INDEX IF NOT EXISTS idx_history_asset ON asset_history (asset_hostname, changed_at)",
+    "CREATE INDEX IF NOT EXISTS idx_tickets_asset ON tickets (asset_hostname, status)",
+    "CREATE INDEX IF NOT EXISTS idx_ticket_updates ON ticket_updates (ticket_id, created_at)",
+)
 
 
 def _now() -> str:
@@ -105,7 +161,8 @@ def init_db(db_path) -> None:
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     with connect(db_path) as conn:
         conn.execute(_assets_ddl())
-        conn.execute(MAINTENANCE_DDL)
+        for ddl in (MAINTENANCE_DDL, HISTORY_DDL, TICKETS_DDL, TICKET_UPDATES_DDL, *INDEXES):
+            conn.execute(ddl)
         existing = {row["name"] for row in conn.execute("PRAGMA table_info(assets)")}
         for name, kind in {**HARDWARE_COLUMNS, **MANUAL_COLUMNS}.items():
             if name not in existing:
@@ -148,8 +205,9 @@ def upsert_inventory(db_path, data: dict) -> bool:
     """Grava a coleta de uma máquina. Retorna True se o ativo é novo.
 
     Usa INSERT ... ON CONFLICT DO UPDATE em vez de INSERT OR REPLACE: só os campos
-    de hardware são atualizados, então status, patrimônio etc. editados na GUI
-    continuam intactos depois de uma nova coleta.
+    de hardware são atualizados, então status, patrimônio etc. editados no painel
+    continuam intactos depois de uma nova coleta. Na mesma transação, compara com a
+    coleta anterior e grava no histórico o que mudou.
     """
     hostname = data["hostname"]
     hardware = list(HARDWARE_COLUMNS)
@@ -161,9 +219,39 @@ def upsert_inventory(db_path, data: dict) -> bool:
     insert = f"INSERT INTO assets ({', '.join(columns)}) VALUES ({placeholders})"  # nosec B608
     sql = f"{insert} ON CONFLICT(hostname) DO UPDATE SET {updates}"  # nosec B608
     with connect(db_path) as conn:
-        exists = conn.execute("SELECT 1 FROM assets WHERE hostname = ?", (hostname,)).fetchone()
+        previous = conn.execute("SELECT * FROM assets WHERE hostname = ?", (hostname,)).fetchone()
         conn.execute(sql, values)
-    return exists is None
+        if previous is None:
+            add_history(conn, hostname, "cadastro", "Ativo cadastrado pela primeira coleta", source="agente")
+        else:
+            for category, field, old, new, summary in detect_changes(_row_to_dict(previous), data):
+                add_history(conn, hostname, category, summary, field=field, old=old, new=new, source="agente")
+    return previous is None
+
+
+def add_history(conn, hostname: str, category: str, summary: str, *, field=None, old=None, new=None,
+                source: str = "painel") -> None:
+    """Grava um evento no histórico do ativo (usa a conexão/transação de quem chamou)."""
+    conn.execute(
+        "INSERT INTO asset_history (asset_hostname, changed_at, category, field, old_value, new_value, "
+        "summary, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (hostname, _now(), category, field, old, new, summary, source),
+    )
+
+
+def get_asset_history(db_path, hostname: str, limit: int = 300) -> list[dict]:
+    with connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT changed_at, category, field, old_value, new_value, summary, source FROM asset_history "
+            "WHERE asset_hostname = ? ORDER BY changed_at DESC, id DESC LIMIT ?",
+            (hostname, limit),
+        )
+        events = [dict(row) for row in rows]
+    for event in events:
+        if event["field"] == "installed_software":  # listas completas para o painel expandir
+            event["removed"] = decode_list(event["old_value"])
+            event["added"] = decode_list(event["new_value"])
+    return events
 
 
 def list_assets(db_path, search: str = "") -> list[dict]:
@@ -206,17 +294,41 @@ def dashboard_rows(db_path, search: str = "", status: str = "") -> list[dict]:
     return rows
 
 
-def update_manual_fields(db_path, hostname: str, fields: dict) -> None:
-    """Atualiza os dados administrativos (patrimônio, compra, localização...)."""
+def _display(value) -> str:
+    if value is None or value == "":
+        return "—"
+    if isinstance(value, float):
+        return f"{value:.2f}".replace(".", ",")
+    return str(value)
+
+
+def _same_value(before, after) -> bool:
+    if before in (None, "") and after in (None, ""):
+        return True
+    return before is not None and after is not None and str(before) == str(after)
+
+
+def update_manual_fields(db_path, hostname: str, fields: dict, source: str = "painel") -> None:
+    """Atualiza os dados administrativos (patrimônio, compra, localização...) e registra o que mudou."""
     columns = [c for c in MANUAL_EDITABLE if c in fields]
     if not columns:
         return
     assignments = ", ".join(f"{c} = ?" for c in columns)
     sql = f"UPDATE assets SET {assignments} WHERE hostname = ?"  # nosec B608 - colunas da lista fixa
     with connect(db_path) as conn:
-        cursor = conn.execute(sql, [fields[c] for c in columns] + [hostname])
-        if cursor.rowcount == 0:
+        previous = conn.execute("SELECT * FROM assets WHERE hostname = ?", (hostname,)).fetchone()
+        if previous is None:
             raise LookupError(f"Ativo não encontrado: {hostname}")
+        conn.execute(sql, [fields[c] for c in columns] + [hostname])
+        for column in columns:
+            before, after = previous[column], fields[column]
+            if _same_value(before, after):
+                continue
+            category = "usuario" if column == "usuario_designado" else "administrativo"
+            summary = f"{MANUAL_LABELS[column]}: {_display(before)} → {_display(after)}"
+            add_history(conn, hostname, category, summary, field=column,
+                        old=None if before is None else str(before), new=None if after is None else str(after),
+                        source=source)
 
 
 def get_asset(db_path, hostname: str) -> dict | None:
@@ -242,9 +354,13 @@ def update_status(db_path, hostname: str, status: str, description: str = "", te
     if description and not technician:
         raise ValueError("O nome do técnico é obrigatório ao registrar uma manutenção.")
     with connect(db_path) as conn:
-        cursor = conn.execute("UPDATE assets SET status = ? WHERE hostname = ?", (status, hostname))
-        if cursor.rowcount == 0:
+        previous = conn.execute("SELECT status FROM assets WHERE hostname = ?", (hostname,)).fetchone()
+        if previous is None:
             raise LookupError(f"Ativo não encontrado: {hostname}")
+        conn.execute("UPDATE assets SET status = ? WHERE hostname = ?", (status, hostname))
+        if previous["status"] != status:
+            add_history(conn, hostname, "administrativo", f"Status: {_display(previous['status'])} → {status}",
+                        field="status", old=previous["status"], new=status, source=technician or "painel")
         if description:
             when = datetime.now().strftime("%Y-%m-%d %H:%M")
             conn.execute(
@@ -255,3 +371,143 @@ def update_status(db_path, hostname: str, status: str, description: str = "", te
             conn.execute(
                 "UPDATE assets SET ultima_manutencao = ? WHERE hostname = ?", (when.split(" ")[0], hostname)
             )
+
+
+# ---------------------------------------------------------------- tickets
+
+_PRIORITY_ORDER = "CASE t.priority WHEN 'Crítica' THEN 0 WHEN 'Alta' THEN 1 WHEN 'Média' THEN 2 ELSE 3 END"
+
+
+def _open_placeholders() -> str:
+    return ", ".join("?" for _ in TICKET_OPEN_STATUSES)
+
+
+def _add_ticket_update(conn, ticket_id: int, author: str, kind: str, message: str, when: str) -> None:
+    conn.execute(
+        "INSERT INTO ticket_updates (ticket_id, created_at, author, kind, message) VALUES (?, ?, ?, ?, ?)",
+        (ticket_id, when, author, kind, message),
+    )
+
+
+def create_ticket(db_path, *, title: str, description: str, category: str = "Outro", priority: str = "Média",
+                  asset_hostname: str | None = None, technician: str | None = None,
+                  requester: str | None = None, author: str = "painel") -> int:
+    """Abre um ticket, opcionalmente vinculado a um device. Retorna o número do ticket."""
+    if category not in TICKET_CATEGORIES:
+        raise ValueError(f"Categoria inválida: {category}")
+    if priority not in TICKET_PRIORITIES:
+        raise ValueError(f"Prioridade inválida: {priority}")
+    now = _now()
+    with connect(db_path) as conn:
+        if asset_hostname and not conn.execute(
+            "SELECT 1 FROM assets WHERE hostname = ?", (asset_hostname,)
+        ).fetchone():
+            raise LookupError(f"Device não encontrado: {asset_hostname}")
+        cursor = conn.execute(
+            "INSERT INTO tickets (asset_hostname, title, description, category, priority, status, technician, "
+            "requester, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'Aberto', ?, ?, ?, ?)",
+            (asset_hostname or None, title, description, category, priority, technician, requester, now, now),
+        )
+        ticket_id = cursor.lastrowid
+        _add_ticket_update(conn, ticket_id, author, "sistema", "Ticket aberto.", now)
+        if asset_hostname:
+            add_history(conn, asset_hostname, "ticket", f"Ticket #{ticket_id} aberto: {title}",
+                        field="ticket", new=str(ticket_id), source=author)
+    return ticket_id
+
+
+def list_tickets(db_path, *, scope: str = "abertos", priority: str = "", search: str = "",
+                 hostname: str = "") -> list[dict]:
+    """Lista tickets. scope: 'abertos', 'todos' ou um status específico."""
+    where, params = [], []
+    if scope == "abertos":
+        where.append(f"t.status IN ({_open_placeholders()})")
+        params += TICKET_OPEN_STATUSES
+    elif scope in TICKET_STATUSES:
+        where.append("t.status = ?")
+        params.append(scope)
+    if priority:
+        where.append("t.priority = ?")
+        params.append(priority)
+    if hostname:
+        where.append("t.asset_hostname = ?")
+        params.append(hostname)
+    if search:
+        where.append("(t.title LIKE ? OR t.asset_hostname LIKE ? OR t.requester LIKE ? OR CAST(t.id AS TEXT) = ?)")
+        params += [f"%{search}%"] * 3 + [search.lstrip("#")]
+    closed = ", ".join(f"'{status}'" for status in TICKET_CLOSED_STATUSES)
+    sql = (  # nosec B608 - trechos fixos; filtros vão como parâmetros
+        "SELECT t.*, a.device_model FROM tickets t LEFT JOIN assets a ON a.hostname = t.asset_hostname"
+        + (" WHERE " + " AND ".join(where) if where else "")
+        + f" ORDER BY t.status IN ({closed}), {_PRIORITY_ORDER}, t.created_at DESC"
+    )
+    with connect(db_path) as conn:
+        return [dict(row) for row in conn.execute(sql, params)]
+
+
+def get_ticket(db_path, ticket_id: int) -> dict | None:
+    with connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT t.*, a.device_model, a.status AS asset_status, a.usuario_designado, a.logged_user "
+            "FROM tickets t LEFT JOIN assets a ON a.hostname = t.asset_hostname WHERE t.id = ?",
+            (ticket_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        ticket = dict(row)
+        ticket["updates"] = [dict(r) for r in conn.execute(
+            "SELECT created_at, author, kind, message FROM ticket_updates WHERE ticket_id = ? "
+            "ORDER BY created_at, id", (ticket_id,),
+        )]
+    return ticket
+
+
+def update_ticket(db_path, ticket_id: int, *, author: str, message: str = "", status: str = "",
+                  priority: str = "", technician: str | None = None) -> None:
+    """Registra comentário e/ou mudanças de status, prioridade e técnico, com histórico de cada uma."""
+    if status and status not in TICKET_STATUSES:
+        raise ValueError(f"Status inválido: {status}")
+    if priority and priority not in TICKET_PRIORITIES:
+        raise ValueError(f"Prioridade inválida: {priority}")
+    now = _now()
+    with connect(db_path) as conn:
+        ticket = conn.execute("SELECT * FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
+        if ticket is None:
+            raise LookupError(f"Ticket não encontrado: {ticket_id}")
+        changes = []
+        if status and status != ticket["status"]:
+            changes.append(("status", "Status", ticket["status"], status))
+        if priority and priority != ticket["priority"]:
+            changes.append(("priority", "Prioridade", ticket["priority"], priority))
+        if technician is not None and technician != (ticket["technician"] or ""):
+            changes.append(("technician", "Técnico", ticket["technician"], technician or None))
+        if not changes and not message:
+            raise ValueError("Nada para atualizar: escreva um comentário ou altere algum campo.")
+
+        values = {"updated_at": now}
+        values.update({column: new for column, _, _, new in changes})
+        if any(column == "status" for column, *_ in changes):
+            values["closed_at"] = now if status in TICKET_CLOSED_STATUSES else None
+        assignments = ", ".join(f"{column} = ?" for column in values)
+        conn.execute(  # nosec B608 - colunas fixas definidas acima
+            f"UPDATE tickets SET {assignments} WHERE id = ?", [*values.values(), ticket_id]
+        )
+        for column, label, before, after in changes:
+            _add_ticket_update(conn, ticket_id, author, "alteracao",
+                               f"{label}: {_display(before)} → {_display(after)}", now)
+            if column == "status" and ticket["asset_hostname"]:
+                add_history(conn, ticket["asset_hostname"], "ticket",
+                            f"Ticket #{ticket_id}: {before} → {after}", field="ticket", old=before, new=after,
+                            source=author)
+        if message:
+            _add_ticket_update(conn, ticket_id, author, "comentario", message, now)
+
+
+def open_ticket_counts(db_path) -> dict[str, int]:
+    """Quantidade de tickets abertos por device."""
+    sql = (  # nosec B608 - apenas placeholders
+        "SELECT asset_hostname, COUNT(*) AS total FROM tickets "
+        f"WHERE asset_hostname IS NOT NULL AND status IN ({_open_placeholders()}) GROUP BY asset_hostname"
+    )
+    with connect(db_path) as conn:
+        return {row["asset_hostname"]: row["total"] for row in conn.execute(sql, TICKET_OPEN_STATUSES)}

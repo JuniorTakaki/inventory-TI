@@ -2,7 +2,8 @@
 import re
 from datetime import date
 
-from server.db import HARDWARE_COLUMNS
+from server.db import HARDWARE_COLUMNS, TICKET_CATEGORIES, TICKET_PRIORITIES, TICKET_STATUSES
+from server.history import MANUAL_LABELS
 
 HOSTNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$")
 INT_FIELDS = {"cpu_cores_physical", "cpu_cores_logical"}
@@ -59,18 +60,6 @@ def validate_inventory(payload) -> dict:
     return clean
 
 
-MANUAL_LABELS = {
-    "id_patrimonio": "ID de patrimônio",
-    "fabricante": "Fabricante",
-    "fornecedor": "Fornecedor",
-    "local_fisico": "Local físico",
-    "centro_custo": "Centro de custo",
-    "usuario_designado": "Usuário designado",
-    "departamento": "Departamento",
-    "data_compra": "Data da compra",
-    "garantia_venc": "Vencimento da garantia",
-    "custo": "Custo",
-}
 DATE_FIELDS = {"data_compra", "garantia_venc"}
 MAX_MANUAL_TEXT = 200
 
@@ -110,6 +99,58 @@ def validate_manual_fields(form) -> dict:
                     clean[field] = round(amount, 2)
         else:
             clean[field] = value
+    if errors:
+        raise ValidationError(errors)
+    return clean
+
+
+def _text(form, field: str, label: str, errors: list, *, required: bool = False, minimum: int = 0, maximum: int = 200):
+    value = (form.get(field) or "").strip()
+    if required and not value:
+        errors.append(f"{label}: campo obrigatório.")
+    elif value and len(value) < minimum:
+        errors.append(f"{label}: use pelo menos {minimum} caracteres.")
+    elif len(value) > maximum:
+        errors.append(f"{label}: use até {maximum} caracteres.")
+    return value
+
+
+def validate_ticket_form(form) -> dict:
+    """Valida a abertura de ticket (formulário do painel ou JSON da API)."""
+    errors: list[str] = []
+    clean = {
+        "title": _text(form, "title", "Título", errors, required=True, minimum=3, maximum=150),
+        "description": _text(form, "description", "Descrição", errors, required=True, maximum=5000),
+        "requester": _text(form, "requester", "Solicitante", errors, maximum=100) or None,
+        "technician": _text(form, "technician", "Técnico", errors, maximum=100) or None,
+        "asset_hostname": _text(form, "asset_hostname", "Device", errors, maximum=255) or None,
+        "category": (form.get("category") or "Outro").strip(),
+        "priority": (form.get("priority") or "Média").strip(),
+    }
+    if clean["category"] not in TICKET_CATEGORIES:
+        errors.append("Categoria inválida.")
+    if clean["priority"] not in TICKET_PRIORITIES:
+        errors.append("Prioridade inválida.")
+    if errors:
+        raise ValidationError(errors)
+    return clean
+
+
+def validate_ticket_update(form) -> dict:
+    """Valida a atualização de um ticket: comentário e/ou mudança de status, prioridade e técnico."""
+    errors: list[str] = []
+    clean = {
+        "author": _text(form, "author", "Seu nome", errors, required=True, maximum=100),
+        "message": _text(form, "message", "Comentário", errors, maximum=5000),
+        # Sem o campo no formulário, o técnico atual é mantido (None = não alterar)
+        "technician": _text(form, "technician", "Técnico", errors, maximum=100) if "technician" in form else None,
+        "status": (form.get("status") or "").strip(),
+        "priority": (form.get("priority") or "").strip(),
+    }
+    if clean["status"] and clean["status"] not in TICKET_STATUSES:
+        errors.append("Status inválido.")
+    if clean["priority"] and clean["priority"] not in TICKET_PRIORITIES:
+        errors.append("Prioridade inválida.")
     if errors:
         raise ValidationError(errors)
     return clean

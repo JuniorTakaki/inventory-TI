@@ -6,8 +6,9 @@
 
 Gestão de ativos de TI para equipes de suporte. Um **agente** coleta hardware e sistema de cada máquina
 (Windows via WMI, Linux via `/sys` e utilitários do sistema) e envia para uma **API** Flask protegida por token,
-que guarda tudo em SQLite. Um **painel web** com login permite consultar os ativos, editar dados
-administrativos e registrar manutenções.
+que guarda tudo em SQLite. Um **painel web** com login permite consultar os ativos, abrir **tickets
+vinculados a cada device** e acompanhar o **histórico de alterações** de cada máquina: troca de
+componentes, rodízio de usuários, softwares instalados e removidos.
 
 ![Painel web: lista de ativos](docs/painel.png)
 
@@ -39,7 +40,34 @@ editados pelo painel: **a coleta automática nunca sobrescreve esses campos**.
 - Formulário de status com relatório de manutenção e histórico
 - Edição dos dados administrativos (patrimônio, compra, garantia, localização)
 
-![Painel web: página do ativo](docs/ativo.png)
+## Tickets
+
+Cada ticket pode ser vinculado a um device, e a página do device lista os tickets dele.
+
+- Categoria, prioridade (Baixa a Crítica), status (Aberto, Em andamento, Aguardando, Resolvido, Fechado),
+  técnico e solicitante
+- Linha do tempo com comentários e cada alteração de status, prioridade e técnico
+- Lista com busca por título, device, solicitante ou número, e filtros por status e prioridade
+- Abertura também pela API (`POST /api/tickets`), útil para automações e alertas
+
+![Ticket com linha do tempo](docs/ticket.png)
+
+## Histórico de alterações
+
+A cada coleta, o servidor compara com a coleta anterior e registra o que mudou:
+
+| Categoria | Exemplos |
+|---|---|
+| Hardware | upgrade de RAM, troca ou novo disco, CPU, GPU, número de série, monitor conectado ou removido |
+| Usuário | usuário logado diferente (máquinas rotativas) e mudança do usuário designado |
+| Software | programas instalados e removidos entre uma coleta e outra |
+| Rede e sistema | IP, MAC, versão do Windows e quantidade de atualizações |
+| Administrativo e tickets | mudança de status, dados de patrimônio e eventos dos tickets do device |
+
+Para evitar ruído, valores não coletados ("Desconhecido"), variações mínimas de memória, uso de disco,
+pendrives e CD/DVD não geram eventos. Na página do device, o histórico pode ser filtrado por categoria.
+
+![Tickets e histórico de alterações na página do device](docs/ativo.png)
 
 ## Como rodar
 
@@ -91,7 +119,9 @@ Rotas do painel (`/`, `/login`, `/ativos/<hostname>`) usam login com sessão.
 | `GET` | `/health` | Status da API (sem token, usado pelo healthcheck) |
 | `POST` | `/api/inventory` | Recebe a coleta de uma máquina (201 se nova, 200 se atualizada) |
 | `GET` | `/api/assets?q=` | Lista resumida, com filtro por hostname |
-| `GET` | `/api/assets/<hostname>` | Detalhes do ativo e histórico de manutenções |
+| `GET` | `/api/assets/<hostname>` | Detalhes do ativo, manutenções, tickets e histórico de alterações |
+| `GET` | `/api/tickets?status=&hostname=` | Lista tickets (padrão: abertos) |
+| `POST` | `/api/tickets` | Abre um ticket (`title`, `description`, `hostname`, `priority`, `category`) |
 | `GET` | `/api/support_status?serial=` | Consulta de garantia **simulada** (mock) |
 
 ## Segurança
@@ -121,7 +151,7 @@ O pipeline do GitHub Actions roda a cada push e pull request:
 1. **flake8**: padrão de código
 2. **Bandit**: análise estática de segurança
 3. **pip-audit**: vulnerabilidades conhecidas nas dependências
-4. **pytest**: testes da API, do painel, do banco e do agente
+4. **pytest**: testes da API, do painel, dos tickets, do histórico, do banco e do agente
 5. **Coleta real no Windows** com WMI
 6. **Build da imagem Docker** e smoke test (`/health`, recusa sem token e página de login)
 
@@ -129,7 +159,7 @@ O pipeline do GitHub Actions roda a cada push e pull request:
 
 ```
 agent/      coletor e envio para a API
-server/     API, painel web (templates e static), banco, validação e relatório
+server/     API, painel web, tickets, histórico (history.py), banco, validação e relatório
 tests/      pytest
 docs/       imagens do README
 ```

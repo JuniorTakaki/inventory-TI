@@ -24,3 +24,18 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
 });
+
+// Filtro do histórico por categoria
+document.addEventListener("DOMContentLoaded", () => {
+  const chips = document.querySelectorAll("[data-history-filter]");
+  const events = document.querySelectorAll(".timeline.history li[data-category]");
+  chips.forEach((chip) => {
+    chip.addEventListener("click", () => {
+      chips.forEach((other) => other.classList.toggle("active", other === chip));
+      const category = chip.dataset.historyFilter;
+      events.forEach((event) => {
+        event.hidden = category !== "" && event.dataset.category !== category;
+      });
+    });
+  });
+});

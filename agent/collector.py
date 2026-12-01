@@ -235,7 +235,11 @@ def get_monitors() -> list[dict]:
 def get_disks() -> list[dict]:
     disks = []
     for partition in psutil.disk_partitions():
-        if "loop" in partition.opts or not partition.fstype or partition.device.startswith("/dev/loop"):
+        opts = partition.opts.split(",")
+        # Pendrives e CD/DVD ficam de fora: entram e saem toda hora e poluiriam o histórico de hardware
+        if {"loop", "removable", "cdrom"} & set(opts) or not partition.fstype:
+            continue
+        if partition.device.startswith("/dev/loop"):
             continue
         try:
             usage = psutil.disk_usage(partition.mountpoint)
