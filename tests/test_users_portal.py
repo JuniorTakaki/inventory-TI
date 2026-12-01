@@ -221,3 +221,30 @@ def test_device_do_solicitante_aparece_primeiro(client, db_path, ana):
     login_as(client, "admin", WEB_PASSWORD)
     html = client.get(f"/tickets/{ticket_id}").get_data(as_text=True)
     assert html.index('label="Do solicitante"') < html.index("NB-ANA-01") < html.index('label="Todos os devices"')
+
+
+def test_usuario_duplicado_em_corrida_vira_erro_tratado(db_path, monkeypatch):
+    """Dois processos criando o mesmo usuário: o segundo recebe ValueError, não IntegrityError."""
+    db.init_db(db_path)
+    db.create_user(db_path, username="admin", name="A", password="12345678", role="suporte")
+    real_connect = db.connect
+
+    class SkipCheck:  # faz a checagem "já existe?" não achar nada, como numa corrida
+        def __init__(self, conn):
+            self.conn = conn
+
+        def execute(self, sql, params=()):
+            if sql.startswith("SELECT 1 FROM users"):
+                return self.conn.execute("SELECT 1 WHERE 0")
+            return self.conn.execute(sql, params)
+
+    from contextlib import contextmanager
+
+    @contextmanager
+    def racing_connect(path):
+        with real_connect(path) as conn:
+            yield SkipCheck(conn)
+
+    monkeypatch.setattr(db, "connect", racing_connect)
+    with pytest.raises(ValueError, match="já existe"):
+        db.create_user(db_path, username="admin", name="B", password="12345678", role="suporte")

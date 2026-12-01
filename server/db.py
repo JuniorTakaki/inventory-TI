@@ -600,11 +600,14 @@ def create_user(db_path, *, username: str, name: str, password: str, role: str, 
     with connect(db_path) as conn:
         if conn.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
             raise ValueError(f"O usuário {username} já existe.")
-        cursor = conn.execute(
-            "INSERT INTO users (username, name, email, role, password_hash, active, created_at) "
-            "VALUES (?, ?, ?, ?, ?, 1, ?)",
-            (username, name, email or None, role, generate_password_hash(password), _now()),
-        )
+        try:
+            cursor = conn.execute(
+                "INSERT INTO users (username, name, email, role, password_hash, active, created_at) "
+                "VALUES (?, ?, ?, ?, ?, 1, ?)",
+                (username, name, email or None, role, generate_password_hash(password), _now()),
+            )
+        except sqlite3.IntegrityError:  # outro processo criou o mesmo usuário entre a checagem e o INSERT
+            raise ValueError(f"O usuário {username} já existe.") from None
         return cursor.lastrowid
 
 

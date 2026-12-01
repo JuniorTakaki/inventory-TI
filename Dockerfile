@@ -21,5 +21,8 @@ EXPOSE 5000
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=2)"
 
-# gunicorn é um servidor de produção; o servidor embutido do Flask é só para desenvolvimento
-CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "2", "--access-logfile", "-", "server.app:create_app()"]
+# gunicorn é um servidor de produção; o servidor embutido do Flask é só para desenvolvimento.
+# --preload cria a aplicação uma vez, antes dos workers: migração do banco e criação do suporte
+# inicial rodam num processo só, sem corrida entre os workers.
+CMD ["gunicorn", "--preload", "--bind", "0.0.0.0:5000", "--workers", "2", "--access-logfile", "-", \
+     "server.app:create_app()"]
