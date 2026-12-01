@@ -61,6 +61,24 @@
         </select></span>
       </div>
       <div class="prop">
+        <span>Device</span>
+        <span class="select"><select name="asset_hostname" data-autosubmit aria-label="Device vinculado">
+          <option value="">Sem device</option>
+          {% if requester_devices %}
+            <optgroup label="Do solicitante">
+              {% for asset in assets if asset.hostname in requester_devices %}
+                <option value="{{ asset.hostname }}" {{ 'selected' if asset.hostname == ticket.asset_hostname }}>{{ asset.hostname }}</option>
+              {% endfor %}
+            </optgroup>
+            <optgroup label="Todos os devices">
+          {% endif %}
+          {% for asset in assets if asset.hostname not in requester_devices %}
+            <option value="{{ asset.hostname }}" {{ 'selected' if asset.hostname == ticket.asset_hostname }}>{{ asset.hostname }}</option>
+          {% endfor %}
+          {% if requester_devices %}</optgroup>{% endif %}
+        </select></span>
+      </div>
+      <div class="prop">
         <span>Técnico</span>
         <input name="technician" maxlength="100" value="{{ ticket.technician or '' }}" placeholder="Sem técnico" aria-label="Técnico">
       </div>
@@ -109,7 +127,7 @@
       </a>
       <a class="link" href="{{ url_for('web.asset_detail', hostname=ticket.asset_hostname) }}#historico">Ver histórico do device →</a>
     {% else %}
-      <p class="muted small">Ticket sem device vinculado.</p>
+      <p class="muted small">Nenhum device vinculado. Escolha um no campo Device acima.</p>
     {% endif %}
   </aside>
 </section>

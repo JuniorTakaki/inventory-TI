@@ -504,8 +504,12 @@ def get_ticket(db_path, ticket_id: int, *, include_internal: bool = True) -> dic
 
 
 def update_ticket(db_path, ticket_id: int, *, author: str, message: str = "", status: str = "",
-                  priority: str = "", technician: str | None = None, internal: bool = False) -> None:
-    """Registra comentário e/ou mudanças de status, prioridade e técnico, com histórico de cada uma."""
+                  priority: str = "", technician: str | None = None, internal: bool = False,
+                  asset_hostname: str | None = None) -> None:
+    """Registra comentário e/ou mudanças de status, prioridade, técnico e device, com histórico de cada uma.
+
+    technician e asset_hostname: None = não alterar; "" = remover.
+    """
     if status and status not in TICKET_STATUSES:
         raise ValueError(f"Status inválido: {status}")
     if priority and priority not in TICKET_PRIORITIES:
@@ -522,6 +526,12 @@ def update_ticket(db_path, ticket_id: int, *, author: str, message: str = "", st
             changes.append(("priority", "Prioridade", ticket["priority"], priority))
         if technician is not None and technician != (ticket["technician"] or ""):
             changes.append(("technician", "Técnico", ticket["technician"], technician or None))
+        if asset_hostname is not None and asset_hostname != (ticket["asset_hostname"] or ""):
+            if asset_hostname and not conn.execute(
+                "SELECT 1 FROM assets WHERE hostname = ?", (asset_hostname,)
+            ).fetchone():
+                raise ValueError(f"Device não encontrado: {asset_hostname}")
+            changes.append(("asset_hostname", "Device", ticket["asset_hostname"], asset_hostname or None))
         if not changes and not message:
             raise ValueError("Nada para atualizar: escreva um comentário ou altere algum campo.")
 
@@ -535,10 +545,18 @@ def update_ticket(db_path, ticket_id: int, *, author: str, message: str = "", st
         for column, label, before, after in changes:
             _add_ticket_update(conn, ticket_id, author, "alteracao",
                                f"{label}: {_display(before)} → {_display(after)}", now)
-            if column == "status" and ticket["asset_hostname"]:
-                add_history(conn, ticket["asset_hostname"], "ticket",
+            if column == "status" and (values.get("asset_hostname", ticket["asset_hostname"])):
+                add_history(conn, values.get("asset_hostname", ticket["asset_hostname"]), "ticket",
                             f"{ticket_key(ticket_id)}: {before} → {after}", field="ticket", old=before, new=after,
                             source=author)
+            if column == "asset_hostname":  # o vínculo aparece no histórico dos dois devices
+                key = ticket_key(ticket_id)
+                if before:
+                    add_history(conn, before, "ticket", f"{key} desvinculado deste device: {ticket['title']}",
+                                field="ticket", old=str(ticket_id), source=author)
+                if after:
+                    add_history(conn, after, "ticket", f"{key} vinculado a este device: {ticket['title']}",
+                                field="ticket", new=str(ticket_id), source=author)
         if message:
             _add_ticket_update(conn, ticket_id, author, "interno" if internal else "comentario", message, now)
 

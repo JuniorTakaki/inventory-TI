@@ -357,9 +357,11 @@ def create_web_blueprint(db_path) -> Blueprint:
         if ticket is None:
             abort(404, description="Ticket não encontrado.")
         requester = db.get_user(db_path, ticket["requester_user_id"]) if ticket["requester_user_id"] else None
+        requester_devices = db.user_devices(db_path, requester) if requester else []
         return render_template(
             "ticket.html", ticket=ticket, statuses=db.TICKET_STATUSES, priorities=db.TICKET_PRIORITIES,
             closed_statuses=db.TICKET_CLOSED_STATUSES, requester_user=requester,
+            assets=db.list_assets(db_path), requester_devices={d["hostname"] for d in requester_devices},
         )
 
     @bp.post("/tickets/<int:ticket_id>/atualizar")

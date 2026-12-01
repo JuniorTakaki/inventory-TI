@@ -207,3 +207,17 @@ def test_chamado_do_portal_aparece_para_o_suporte(client, db_path, ana):
     login_as(client, "admin", WEB_PASSWORD)
     html = client.get(f"/tickets/{ticket_id}").get_data(as_text=True)
     assert "Portal do usuário" in html and "@ana.silva" in html
+
+
+def test_portal_nao_altera_device_do_chamado(portal, db_path, ana):
+    ticket_id = db.create_ticket(db_path, title="Meu", description="x", requester_user_id=ana)
+    portal.post(f"/portal/chamados/{ticket_id}/responder",
+                data={"csrf_token": CSRF, "message": "oi", "asset_hostname": "PC-OUTRO-02"})
+    assert db.get_ticket(db_path, ticket_id)["asset_hostname"] is None
+
+
+def test_device_do_solicitante_aparece_primeiro(client, db_path, ana):
+    ticket_id = db.create_ticket(db_path, title="Do portal", description="x", requester_user_id=ana)
+    login_as(client, "admin", WEB_PASSWORD)
+    html = client.get(f"/tickets/{ticket_id}").get_data(as_text=True)
+    assert html.index('label="Do solicitante"') < html.index("NB-ANA-01") < html.index('label="Todos os devices"')

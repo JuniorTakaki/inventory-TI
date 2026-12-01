@@ -238,3 +238,35 @@ def test_acoes_rapidas_usam_o_usuario_logado(web, db_path):
     web.post(f"/tickets/{ticket_id}/atualizar", data={"csrf_token": CSRF, "status": "Resolvido"})
     assert db.get_ticket(db_path, ticket_id)["status"] == "Resolvido"
     assert "Reabrir" in web.get(f"/tickets/{ticket_id}").get_data(as_text=True)
+
+
+def test_suporte_vincula_e_troca_device_do_ticket(web, db_path, auth, payload):
+    payload["hostname"] = "PC-NOVO-02"
+    web.post("/api/inventory", json=payload, headers=auth)
+    ticket_id = db.create_ticket(db_path, title="Chamado do portal sem device", description="x")
+
+    web.post(f"/tickets/{ticket_id}/atualizar", data={"csrf_token": CSRF, "asset_hostname": "PC-TESTE-01"})
+    ticket = db.get_ticket(db_path, ticket_id)
+    assert ticket["asset_hostname"] == "PC-TESTE-01"
+    assert ticket["updates"][-1]["message"] == "Device: — → PC-TESTE-01"
+    assert ticket_id in [t["id"] for t in db.list_tickets(db_path, hostname="PC-TESTE-01")]
+
+    web.post(f"/tickets/{ticket_id}/atualizar", data={"csrf_token": CSRF, "asset_hostname": "PC-NOVO-02"})
+    old = [e["summary"] for e in db.get_asset_history(db_path, "PC-TESTE-01")]
+    new = [e["summary"] for e in db.get_asset_history(db_path, "PC-NOVO-02")]
+    assert any("desvinculado" in s for s in old) and any("vinculado a este device" in s for s in new)
+
+    web.post(f"/tickets/{ticket_id}/atualizar", data={"csrf_token": CSRF, "asset_hostname": ""})
+    assert db.get_ticket(db_path, ticket_id)["asset_hostname"] is None
+
+
+def test_device_inexistente_no_ticket_e_recusado(web, db_path):
+    ticket_id = db.create_ticket(db_path, title="X", description="x")
+    web.post(f"/tickets/{ticket_id}/atualizar", data={"csrf_token": CSRF, "asset_hostname": "NAO-EXISTE"})
+    assert db.get_ticket(db_path, ticket_id)["asset_hostname"] is None
+
+
+def test_alterar_status_nao_mexe_no_device(db_path, asset):
+    ticket_id = db.create_ticket(db_path, title="X", description="x", asset_hostname="PC-01")
+    db.update_ticket(db_path, ticket_id, author="Takaki", status="Resolvido")  # asset_hostname=None
+    assert db.get_ticket(db_path, ticket_id)["asset_hostname"] == "PC-01"

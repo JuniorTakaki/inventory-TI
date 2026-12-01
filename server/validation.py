@@ -147,8 +147,10 @@ def validate_ticket_update(form) -> dict:
     clean = {
         "message": _text(form, "message", "Comentário", errors, maximum=5000),
         "internal": form.get("internal") in ("1", "on", "true"),
-        # Sem o campo no formulário, o técnico atual é mantido (None = não alterar)
+        # Sem o campo no formulário, o valor atual é mantido (None = não alterar)
         "technician": _text(form, "technician", "Técnico", errors, maximum=100) if "technician" in form else None,
+        "asset_hostname": _text(form, "asset_hostname", "Device", errors, maximum=255)
+        if "asset_hostname" in form else None,
         "status": (form.get("status") or "").strip(),
         "priority": (form.get("priority") or "").strip(),
     }
