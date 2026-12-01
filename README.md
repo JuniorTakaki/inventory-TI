@@ -6,7 +6,10 @@
 
 Gestão de ativos de TI para equipes de suporte. Um **agente** coleta hardware e sistema de cada máquina
 (Windows via WMI, Linux via `/sys` e utilitários do sistema) e envia para uma **API** Flask protegida por token,
-que guarda tudo em SQLite. Uma **interface desktop** permite consultar os ativos e registrar manutenções.
+que guarda tudo em SQLite. Um **painel web** com login permite consultar os ativos, editar dados
+administrativos e registrar manutenções.
+
+![Painel web: lista de ativos](docs/painel.png)
 
 > 🎥 **Demo em vídeo:** [lab.takakis.dev](https://lab.takakis.dev)
 
@@ -16,8 +19,7 @@ que guarda tudo em SQLite. Uma **interface desktop** permite consultar os ativos
 flowchart LR
     A["Agente<br/>python -m agent"] -- "POST /api/inventory<br/>Bearer token" --> B["API Flask<br/>(gunicorn no Docker)"]
     B --> C[("SQLite")]
-    D["GUI Tkinter<br/>python -m gui"] --> C
-    D -- "dispara a coleta" --> A
+    D["Painel web<br/>navegador"] -- "login + sessão" --> B
 ```
 
 ## O que é coletado
@@ -26,8 +28,18 @@ Modelo e número de série, SO e arquitetura, CPU, memória e slots ocupados, di
 armazenamento, GPU, monitores conectados, IP e MAC, usuário logado, softwares instalados e atualizações
 do Windows.
 
-Campos administrativos (patrimônio, fornecedor, custo, garantia, local, status) são da equipe de TI:
-**a coleta automática nunca sobrescreve esses campos**.
+Campos administrativos (patrimônio, fornecedor, custo, garantia, local, status) são da equipe de TI,
+editados pelo painel: **a coleta automática nunca sobrescreve esses campos**.
+
+## Painel web
+
+- Métricas: total de ativos, em manutenção, disco acima de 90% e máquinas sem coleta há 7+ dias
+- Busca por hostname, usuário ou IP e filtro por status
+- Página do ativo com hardware, armazenamento, monitores e softwares (com filtro)
+- Formulário de status com relatório de manutenção e histórico
+- Edição dos dados administrativos (patrimônio, compra, garantia, localização)
+
+![Painel web: página do ativo](docs/ativo.png)
 
 ## Como rodar
 
@@ -37,6 +49,7 @@ Campos administrativos (patrimônio, fornecedor, custo, garantia, local, status)
 cp .env.example .env
 # gere um token e coloque em INVENTORY_API_TOKEN:
 python -c "import secrets; print(secrets.token_urlsafe(32))"
+# defina também INVENTORY_WEB_PASSWORD (senha do painel)
 ```
 
 ### 2. API com Docker (recomendado)
@@ -61,17 +74,17 @@ python -m agent --dry-run   # só mostra o que foi coletado
 python -m agent             # coleta e envia para a API
 ```
 
-### 4. Interface desktop
+### 4. Painel web
 
-```bash
-python -m gui
-```
+Abra **http://localhost:5000** e entre com a senha de `INVENTORY_WEB_PASSWORD`.
 
 Relatório rápido no terminal: `python -m server.report`
 
 ## API
 
 Todas as rotas `/api/*` exigem o header `Authorization: Bearer <token>`.
+
+Rotas do painel (`/`, `/login`, `/ativos/<hostname>`) usam login com sessão.
 
 | Método | Rota | Descrição |
 |---|---|---|
@@ -89,6 +102,10 @@ Todas as rotas `/api/*` exigem o header `Authorization: Bearer <token>`.
 - Consultas SQL parametrizadas
 - Erros detalhados só no log; o cliente recebe mensagem genérica
 - API escuta só em `127.0.0.1` por padrão; debug desligado
+- Painel: senha comparada em tempo constante, bloqueio após 5 tentativas, nova sessão a cada login
+- Cookie de sessão `HttpOnly` e `SameSite=Lax` (`Secure` com HTTPS) e proteção CSRF em todos os formulários
+- Headers de segurança: Content-Security-Policy sem scripts inline, `X-Frame-Options`, `nosniff`
+- Conteúdo coletado sempre escapado no HTML (sem XSS) e redirecionamento só para o próprio site
 - Container roda com usuário sem privilégios e servidor de produção (gunicorn)
 - Banco e `.env` fora do Git
 
@@ -104,21 +121,21 @@ O pipeline do GitHub Actions roda a cada push e pull request:
 1. **flake8**: padrão de código
 2. **Bandit**: análise estática de segurança
 3. **pip-audit**: vulnerabilidades conhecidas nas dependências
-4. **pytest**: testes da API, do banco e do agente
+4. **pytest**: testes da API, do painel, do banco e do agente
 5. **Coleta real no Windows** com WMI
-6. **Build da imagem Docker** e smoke test (`/health` e recusa sem token)
+6. **Build da imagem Docker** e smoke test (`/health`, recusa sem token e página de login)
 
 ## Estrutura
 
 ```
 agent/      coletor e envio para a API
-server/     API, banco (schema único), validação e relatório
-gui/        interface Tkinter
+server/     API, painel web (templates e static), banco, validação e relatório
 tests/      pytest
+docs/       imagens do README
 ```
 
 ## Próximos passos
 
-- Edição dos campos administrativos pela GUI
-- Painel web para consultar o inventário pelo navegador
 - Agendamento da coleta (Agendador de Tarefas / cron)
+- Usuários com perfis diferentes (leitura e edição)
+- Exportação do inventário em CSV

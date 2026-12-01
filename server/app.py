@@ -3,18 +3,35 @@
 Rodar em desenvolvimento:  python -m server
 Rodar em produção:         gunicorn "server.app:create_app()"
 """
+import hashlib
 import hmac
 import logging
+from datetime import timedelta
 from functools import wraps
 
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, render_template, request
 from werkzeug.exceptions import HTTPException
 
 from server import db
 from server.config import Settings, load_settings
 from server.validation import ValidationError, validate_inventory
+from server.web import create_web_blueprint
 
 logger = logging.getLogger("inventory.api")
+
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
+        "frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "same-origin",
+}
+
+
+def _wants_json() -> bool:
+    return request.path.startswith("/api/") or request.path == "/health"
 
 
 def create_app(settings: Settings | None = None) -> Flask:
@@ -27,10 +44,29 @@ def create_app(settings: Settings | None = None) -> Flask:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
     app = Flask(__name__)
-    app.config["MAX_CONTENT_LENGTH"] = settings.max_payload_mb * 1024 * 1024
+    # Sem INVENTORY_SECRET_KEY, a chave da sessão é derivada do token: igual em todos os workers do gunicorn.
+    app.secret_key = settings.secret_key or hashlib.sha256(f"session:{settings.api_token}".encode()).hexdigest()
+    app.config.update(
+        MAX_CONTENT_LENGTH=settings.max_payload_mb * 1024 * 1024,
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_SECURE=settings.cookie_secure,
+        PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
+    )
     db.init_db(settings.db_path)
     db_path = settings.db_path
     expected_token = settings.api_token.encode()
+
+    if settings.web_password:
+        app.register_blueprint(create_web_blueprint(db_path, settings.web_password))
+    else:
+        logger.warning("INVENTORY_WEB_PASSWORD não definido: painel web desligado, só a API responde.")
+
+    @app.after_request
+    def add_security_headers(response):
+        for header, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(header, value)
+        return response
 
     def require_token(view):
         @wraps(view)
@@ -92,12 +128,17 @@ def create_app(settings: Settings | None = None) -> Flask:
 
     @app.errorhandler(HTTPException)
     def handle_http_error(exc):
-        return jsonify(status="error", message=exc.description), exc.code
+        if _wants_json():
+            return jsonify(status="error", message=exc.description), exc.code
+        message = exc.description if exc.code in (400, 404) else exc.name
+        return render_template("error.html", code=exc.code, message=message), exc.code
 
     @app.errorhandler(Exception)
     def handle_unexpected(exc):
         # O detalhe vai para o log; o cliente recebe só uma mensagem genérica.
         logger.exception("Erro inesperado em %s", request.path)
-        return jsonify(status="error", message="Erro interno do servidor."), 500
+        if _wants_json():
+            return jsonify(status="error", message="Erro interno do servidor."), 500
+        return render_template("error.html", code=500, message="Erro interno do servidor."), 500
 
     return app

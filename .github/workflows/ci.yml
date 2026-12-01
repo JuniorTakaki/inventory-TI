@@ -29,7 +29,7 @@ jobs:
         run: flake8 .
 
       - name: Análise estática de segurança (Bandit)
-        run: bandit -r agent server gui -ll
+        run: bandit -r agent server -ll
 
       - name: Vulnerabilidades nas dependências (pip-audit)
         run: pip-audit -r requirements-server.txt -r requirements-agent.txt
@@ -67,7 +67,8 @@ jobs:
 
       - name: Subir o container e checar o /health
         run: |
-          docker run -d --name api -e INVENTORY_API_TOKEN=ci-token-0123456789 -p 5000:5000 inventory-ti:ci
+          docker run -d --name api -e INVENTORY_API_TOKEN=ci-token-0123456789 \
+            -e INVENTORY_WEB_PASSWORD=ci-senha -p 5000:5000 inventory-ti:ci
           for i in $(seq 1 20); do
             if curl -fsS http://localhost:5000/health; then exit 0; fi
             sleep 1
@@ -80,3 +81,8 @@ jobs:
           code=$(curl -s -o /dev/null -w "%{http_code}" -X POST http://localhost:5000/api/inventory \
             -H "Content-Type: application/json" -d '{"hostname":"x"}')
           test "$code" = "401"
+
+      - name: Painel web responde a página de login
+        run: |
+          code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:5000/login)
+          test "$code" = "200"

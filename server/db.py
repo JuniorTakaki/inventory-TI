@@ -178,6 +178,47 @@ def list_assets(db_path, search: str = "") -> list[dict]:
         return [dict(row) for row in conn.execute(sql, params)]
 
 
+MANUAL_EDITABLE = (
+    "id_patrimonio", "fabricante", "data_compra", "fornecedor", "custo", "garantia_venc",
+    "local_fisico", "centro_custo", "usuario_designado", "departamento",
+)
+
+
+def dashboard_rows(db_path, search: str = "", status: str = "") -> list[dict]:
+    """Linhas do painel: resumo de cada ativo e o maior uso de disco entre suas partições."""
+    where, params = [], []
+    if search:
+        where.append("(hostname LIKE ? OR usuario_designado LIKE ? OR logged_user LIKE ? OR ip_address LIKE ?)")
+        params += [f"%{search}%"] * 4
+    if status:
+        where.append("status = ?")
+        params.append(status)
+    base = f"SELECT {', '.join(SUMMARY_COLUMNS)}, disks FROM assets"  # nosec B608 - colunas constantes
+    sql = base + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY hostname"  # nosec B608
+    rows = []
+    with connect(db_path) as conn:
+        for row in conn.execute(sql, params):
+            data = dict(row)
+            usage = [d.get("percent_used") for d in decode_list(data.pop("disks")) if isinstance(d, dict)]
+            usage = [u for u in usage if isinstance(u, (int, float))]
+            data["max_disk_percent"] = max(usage) if usage else None
+            rows.append(data)
+    return rows
+
+
+def update_manual_fields(db_path, hostname: str, fields: dict) -> None:
+    """Atualiza os dados administrativos (patrimônio, compra, localização...)."""
+    columns = [c for c in MANUAL_EDITABLE if c in fields]
+    if not columns:
+        return
+    assignments = ", ".join(f"{c} = ?" for c in columns)
+    sql = f"UPDATE assets SET {assignments} WHERE hostname = ?"  # nosec B608 - colunas da lista fixa
+    with connect(db_path) as conn:
+        cursor = conn.execute(sql, [fields[c] for c in columns] + [hostname])
+        if cursor.rowcount == 0:
+            raise LookupError(f"Ativo não encontrado: {hostname}")
+
+
 def get_asset(db_path, hostname: str) -> dict | None:
     with connect(db_path) as conn:
         row = conn.execute("SELECT * FROM assets WHERE hostname = ?", (hostname,)).fetchone()

@@ -26,6 +26,9 @@ class Settings:
     port: int = 5000
     debug: bool = False
     max_payload_mb: int = 2
+    web_password: str = ""
+    secret_key: str = ""
+    cookie_secure: bool = False
 
 
 def load_settings() -> Settings:
@@ -38,4 +41,9 @@ def load_settings() -> Settings:
         port=int(os.getenv("INVENTORY_PORT") or 5000),
         debug=_as_bool(os.getenv("INVENTORY_DEBUG", "false")),
         max_payload_mb=int(os.getenv("INVENTORY_MAX_PAYLOAD_MB") or 2),
+        # Senha do painel web. Sem ela, o painel fica desligado e só a API responde.
+        web_password=os.getenv("INVENTORY_WEB_PASSWORD", ""),
+        secret_key=os.getenv("INVENTORY_SECRET_KEY", ""),
+        # Ligue quando o painel estiver atrás de HTTPS: o cookie de sessão só trafega criptografado.
+        cookie_secure=_as_bool(os.getenv("INVENTORY_COOKIE_SECURE", "false")),
     )

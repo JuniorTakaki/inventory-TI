@@ -4,6 +4,7 @@ from server.app import create_app
 from server.config import Settings
 
 TOKEN = "token-de-teste-com-tamanho-suficiente"
+WEB_PASSWORD = "senha-do-painel"
 
 
 @pytest.fixture
@@ -13,7 +14,7 @@ def db_path(tmp_path):
 
 @pytest.fixture
 def app(db_path):
-    return create_app(Settings(db_path=db_path, api_token=TOKEN))
+    return create_app(Settings(db_path=db_path, api_token=TOKEN, web_password=WEB_PASSWORD))
 
 
 @pytest.fixture

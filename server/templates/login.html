@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Entrar · Inventário de TI{% endblock %}
+{% block content %}
+<section class="login">
+  <p class="brand">/ inventário<span>.ti</span></p>
+  <h1>Entrar no painel</h1>
+  <p class="muted">Gestão de ativos de TI: hardware, softwares e manutenções.</p>
+  {% if error %}<div class="flash flash-error" role="alert">{{ error }}</div>{% endif %}
+  <form method="post" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label for="password">Senha</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+    <button type="submit" class="button primary">Entrar</button>
+  </form>
+</section>
+{% endblock %}

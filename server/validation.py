@@ -1,5 +1,6 @@
-"""Validação do JSON enviado pelo agente antes de chegar ao banco."""
+"""Validação do JSON enviado pelo agente e dos formulários do painel."""
 import re
+from datetime import date
 
 from server.db import HARDWARE_COLUMNS
 
@@ -53,6 +54,62 @@ def validate_inventory(payload) -> dict:
             continue
         clean[field] = value
 
+    if errors:
+        raise ValidationError(errors)
+    return clean
+
+
+MANUAL_LABELS = {
+    "id_patrimonio": "ID de patrimônio",
+    "fabricante": "Fabricante",
+    "fornecedor": "Fornecedor",
+    "local_fisico": "Local físico",
+    "centro_custo": "Centro de custo",
+    "usuario_designado": "Usuário designado",
+    "departamento": "Departamento",
+    "data_compra": "Data da compra",
+    "garantia_venc": "Vencimento da garantia",
+    "custo": "Custo",
+}
+DATE_FIELDS = {"data_compra", "garantia_venc"}
+MAX_MANUAL_TEXT = 200
+
+
+def _parse_money(text: str) -> float:
+    if "," in text:  # formato brasileiro: 1.234,56
+        text = text.replace(".", "").replace(",", ".")
+    return float(text)
+
+
+def validate_manual_fields(form) -> dict:
+    """Valida o formulário de dados administrativos. Campo vazio vira None (apaga o valor)."""
+    errors: list[str] = []
+    clean: dict = {}
+    for field, label in MANUAL_LABELS.items():
+        value = (form.get(field) or "").strip()
+        if not value:
+            clean[field] = None
+        elif len(value) > MAX_MANUAL_TEXT:
+            errors.append(f"{label}: use até {MAX_MANUAL_TEXT} caracteres.")
+        elif field in DATE_FIELDS:
+            try:
+                date.fromisoformat(value)
+            except ValueError:
+                errors.append(f"{label}: informe uma data válida.")
+            else:
+                clean[field] = value
+        elif field == "custo":
+            try:
+                amount = _parse_money(value)
+            except ValueError:
+                errors.append(f"{label}: informe um valor numérico, como 4500,00.")
+            else:
+                if amount < 0:
+                    errors.append(f"{label}: o valor não pode ser negativo.")
+                else:
+                    clean[field] = round(amount, 2)
+        else:
+            clean[field] = value
     if errors:
         raise ValidationError(errors)
     return clean
