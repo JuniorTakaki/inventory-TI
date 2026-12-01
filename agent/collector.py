@@ -1,340 +1,306 @@
-import platform
-import psutil
-import socket
-import uuid
-import re
-import json
-import requests
-import datetime
-import subprocess
-import os
+"""Coleta de hardware e sistema (Windows via WMI, Linux via /sys e utilitários do sistema).
+
+Cada função devolve um valor seguro ("Desconhecido", lista vazia) quando a
+informação não está disponível, para que uma falha pontual não derrube a coleta.
+"""
 import getpass
+import platform
+import re
+import shutil
+import socket
+import subprocess  # nosec B404 - comandos fixos, sem shell e sem entrada do usuário
+import uuid
+from datetime import datetime, timezone
+from functools import lru_cache
+from pathlib import Path
+
+import psutil
 
 try:
     import wmi
-except ImportError:
-    # Se a importação falhar (não está no Windows ou não está instalado), wmi será None
+except ImportError:  # fora do Windows o módulo não existe
     wmi = None
 
-# IMPORTANTE: Altere para o IP do seu servidor se não estiver rodando na mesma máquina
-API_URL = "http://127.0.0.1:5000/api/inventory"
+UNKNOWN = "Desconhecido"
+IS_WINDOWS = platform.system() == "Windows"
+IS_LINUX = platform.system() == "Linux"
 
 
-def get_device_model():
-    """Obtém o modelo do aparelho (ex: Dell Latitude, Lenovo ThinkPad)."""
+@lru_cache(maxsize=None)
+def _wmi(namespace: str = "root\\cimv2"):
+    """Conexão WMI reaproveitada (antes era criada uma nova em cada função)."""
+    if not IS_WINDOWS or wmi is None:
+        return None
+    try:
+        return wmi.WMI(namespace=namespace)
+    except Exception:
+        return None
+
+
+def _run(command: list[str], timeout: int = 30) -> str | None:
+    """Executa um comando sem shell e devolve a saída, ou None se falhar."""
+    if shutil.which(command[0]) is None:
+        return None
+    try:
+        result = subprocess.run(  # nosec B603 - lista de argumentos fixa
+            command, capture_output=True, text=True, timeout=timeout, check=True,
+            encoding="utf-8", errors="ignore",
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout
+
+
+def _read_file(path: str) -> str | None:
+    try:
+        return Path(path).read_text(encoding="utf-8", errors="ignore").strip() or None
+    except OSError:
+        return None
+
+
+def get_hostname() -> str:
+    return platform.node() or socket.gethostname()
+
+
+def get_device_model() -> str:
+    """Fabricante e modelo (ex.: Dell Latitude 5420)."""
+    conn = _wmi()
+    if conn:
+        try:
+            system = conn.Win32_ComputerSystem()[0]
+            return f"{system.Manufacturer.strip()} {system.Model.strip()}"
+        except Exception:
+            return UNKNOWN
+    if IS_LINUX:
+        vendor = _read_file("/sys/class/dmi/id/sys_vendor")
+        product = _read_file("/sys/class/dmi/id/product_name")
+        if vendor or product:
+            return " ".join(part for part in (vendor, product) if part)
+    return UNKNOWN
+
+
+def get_serial_number() -> str:
+    conn = _wmi()
+    if conn:
+        try:
+            return conn.Win32_BIOS()[0].SerialNumber.strip() or UNKNOWN
+        except Exception:
+            return UNKNOWN
+    if IS_LINUX:
+        # Normalmente exige root para leitura
+        return _read_file("/sys/class/dmi/id/product_serial") or UNKNOWN
+    return UNKNOWN
+
+
+def get_os_info() -> tuple[str, str, str]:
+    """Retorna (sistema operacional, arquitetura, modelo da CPU)."""
     uname = platform.uname()
-    if uname.system == "Windows" and wmi:
+    conn = _wmi()
+    if conn:
         try:
-            c = wmi.WMI()
-            cs = c.Win32_ComputerSystem()[0]
-            manufacturer = cs.Manufacturer.strip()
-            model = cs.Model.strip()
-            return f"{manufacturer} {model}"
+            os_info = conn.Win32_OperatingSystem()[0]
+            cpu = conn.Win32_Processor()[0]
+            return os_info.Caption.strip(), os_info.OSArchitecture.strip(), cpu.Name.strip()
         except Exception:
-            return "Desconhecido"
-    elif uname.system == "Linux":
+            pass
+    os_name = f"{uname.system} {uname.release}"
+    if IS_LINUX:
+        pretty = _read_file("/etc/os-release")
+        match = re.search(r'^PRETTY_NAME="?([^"\n]+)"?', pretty or "", re.MULTILINE)
+        if match:
+            os_name = match.group(1)
+    return os_name, uname.machine, _linux_cpu_model() or platform.processor() or UNKNOWN
+
+
+def _linux_cpu_model() -> str | None:
+    if not IS_LINUX:
+        return None
+    match = re.search(r"^model name\s*:\s*(.+)$", _read_file("/proc/cpuinfo") or "", re.MULTILINE)
+    return match.group(1).strip() if match else None
+
+
+def get_ram_slots() -> str:
+    conn = _wmi()
+    if conn:
         try:
-            with open("/sys/class/dmi/id/sys_vendor", "r") as f:
-                manufacturer = f.read().strip()
-            with open("/sys/class/dmi/id/product_name", "r") as f:
-                model = f.read().strip()
-            return f"{manufacturer} {model}"
+            return f"{len(conn.Win32_PhysicalMemory())} slots ocupados"
         except Exception:
-            return "Desconhecido"
+            return UNKNOWN
+    if IS_LINUX:
+        output = _run(["dmidecode", "-t", "memory"])  # precisa de root
+        if output:
+            return f"{count_occupied_slots(output)} slots ocupados"
+    return UNKNOWN
+
+
+def count_occupied_slots(dmidecode_output: str) -> int:
+    """Conta módulos instalados na saída do dmidecode (linhas 'Size:' com tamanho real)."""
+    sizes = re.findall(r"^\s*Size:\s*(.+)$", dmidecode_output, re.MULTILINE)
+    return sum(1 for size in sizes if re.match(r"\d", size.strip()))
+
+
+def get_installed_software() -> list[str]:
+    if IS_WINDOWS:
+        script = (
+            "Get-ItemProperty "
+            "'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*',"
+            "'HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' "
+            "-ErrorAction SilentlyContinue | Where-Object DisplayName | "
+            "Select-Object -ExpandProperty DisplayName | Sort-Object -Unique"
+        )
+        output = _run(["powershell", "-NoProfile", "-Command", script], timeout=60)
+    elif IS_LINUX:
+        output = _run(["dpkg-query", "-W", "-f=${binary:Package}\n"]) or _run(["rpm", "-qa"])
     else:
-        return "Desconhecido"
+        output = None
+    return sorted({line.strip() for line in (output or "").splitlines() if line.strip()})
 
 
-def get_serial_number():
-    """Obtém o número de série do dispositivo."""
+def get_storage_health() -> str:
+    conn = _wmi()
+    if conn:
+        try:
+            disks = [f"{d.Model.strip()}: {getattr(d, 'Status', UNKNOWN)}" for d in conn.Win32_DiskDrive()]
+            return "; ".join(disks) or UNKNOWN
+        except Exception:
+            return UNKNOWN
+    if IS_LINUX:
+        output = _run(["smartctl", "-H", "/dev/sda"])
+        if output is None:
+            return "smartctl indisponível ou sem permissão"
+        for line in output.splitlines():
+            if "overall-health" in line or "SMART Health Status" in line:
+                return line.split(":")[-1].strip()
+        return "Sem informação SMART"
+    return UNKNOWN
+
+
+def get_gpu_info() -> str:
+    conn = _wmi()
+    if conn:
+        try:
+            return "; ".join(g.Name for g in conn.Win32_VideoController()) or "Nenhuma GPU detectada"
+        except Exception:
+            return UNKNOWN
+    if IS_LINUX:
+        output = _run(["lspci"])
+        if output is None:
+            return UNKNOWN
+        gpus = [line.split(": ", 1)[-1] for line in output.splitlines() if "VGA" in line or "3D controller" in line]
+        return "; ".join(gpus) or "Nenhuma GPU detectada"
+    return UNKNOWN
+
+
+def get_windows_update_status() -> str:
+    conn = _wmi()
+    if not conn:
+        return "Não aplicável"
     try:
-        if platform.system() == "Windows" and wmi:
-            c = wmi.WMI()
-            bios = c.Win32_BIOS()[0]
-            return bios.SerialNumber.strip()
-        elif platform.system() == "Linux":
-            try:
-                with open("/sys/class/dmi/id/product_serial", "r") as f:
-                    return f.read().strip()
-            except Exception:
-                return "Desconhecido"
-        else:
-            return "Desconhecido"
+        return f"{len(conn.Win32_QuickFixEngineering())} atualizações instaladas"
     except Exception:
-        return "Desconhecido"
+        return UNKNOWN
 
 
-def get_ram_slots():
-    """Obtém informações sobre os slots de RAM."""
-    try:
-        if platform.system() == "Windows" and wmi:
-            c = wmi.WMI()
-            slots = c.Win32_PhysicalMemory()
-            return f"{len(slots)} slots ocupados"
-        elif platform.system() == "Linux":
-            try:
-                output = subprocess.check_output(
-                    "dmidecode -t memory | grep -i 'Locator'", shell=True, stderr=subprocess.DEVNULL).decode()
-                slots = [line for line in output.splitlines() if line.strip()]
-                return f"{len(slots)} slots ocupados"
-            except Exception:
-                return "Desconhecido"
-        else:
-            return "Não disponível"
-    except Exception:
-        return "Desconhecido"
+def _decode_wmi_string(values) -> str:
+    return "".join(chr(v) for v in (values or []) if v).strip()
 
 
-def get_installed_software():
-    """Obtém uma lista de softwares instalados."""
-    try:
-        if platform.system() == "Windows":
-            try:
-                output = subprocess.check_output(
-                    'powershell -Command "Get-ItemProperty HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* | Select-Object DisplayName | Format-Table -HideTableHeaders"',
-                    shell=True, stderr=subprocess.DEVNULL
-                ).decode(errors='ignore')
-                lines = [line.strip()
-                         for line in output.splitlines() if line.strip()]
-                return "; ".join(lines) if lines else "Nenhum"
-            except Exception:
-                return "Não disponível"
-        elif platform.system() == "Linux":
-            try:
-                output = subprocess.check_output(
-                    "dpkg-query -W -f='${binary:Package}\\n'", shell=True, stderr=subprocess.DEVNULL).decode()
-                lines = [line.strip()
-                         for line in output.splitlines() if line.strip()]
-                return "; ".join(lines) if lines else "Nenhum"
-            except Exception:
-                return "Não disponível"
-        else:
-            return "Não disponível"
-    except Exception:
-        return "Desconhecido"
-
-
-def get_storage_health():
-    """Retorna informações básicas sobre saúde do armazenamento."""
-    try:
-        if platform.system() == "Windows" and wmi:
-            c = wmi.WMI()
-            disks = c.Win32_DiskDrive()
-            health = []
-            for d in disks:
-                status = getattr(d, 'Status', 'Desconhecido')
-                health.append(f"{d.Model.strip()}: {status}")
-            return "; ".join(health) if health else "Desconhecido"
-        elif platform.system() == "Linux":
-            try:
-                output = subprocess.check_output(
-                    ['which', 'smartctl'], stderr=subprocess.DEVNULL).decode().strip()
-                if output:
-                    result = subprocess.check_output(
-                        ['sudo', 'smartctl', '-H', '/dev/sda'], stderr=subprocess.DEVNULL).decode()
-                    for line in result.splitlines():
-                        if "SMART overall-health self-assessment test result" in line:
-                            return line.split(":")[-1].strip()
-                    return "Sem informação SMART"
-                else:
-                    return "smartctl não instalado"
-            except Exception:
-                return "Desconhecido"
-        else:
-            return "Desconhecido"
-    except Exception:
-        return "Desconhecido"
-
-
-def get_gpu_info():
-    """Retorna informações sobre GPU instalada."""
-    try:
-        if platform.system() == "Windows" and wmi:
-            c = wmi.WMI()
-            gpus = c.Win32_VideoController()
-            return "; ".join([g.Name for g in gpus]) if gpus else "Nenhuma GPU detectada"
-        elif platform.system() == "Linux":
-            try:
-                output = subprocess.check_output(
-                    "lspci | grep VGA", shell=True, stderr=subprocess.DEVNULL).decode()
-                return output.strip() if output else "Nenhuma GPU detectada"
-            except Exception:
-                return "Desconhecido"
-        else:
-            return "Desconhecido"
-    except Exception:
-        return "Desconhecido"
-
-
-def get_windows_update_status():
-    """Retorna status do Windows Update (apenas Windows)."""
-    try:
-        if platform.system() == "Windows" and wmi:
-            c = wmi.WMI(namespace='root\\cimv2')
-            wu = c.Win32_QuickFixEngineering()
-            return f"{len(wu)} atualizações instaladas"
-        else:
-            return "Não aplicável"
-    except Exception:
-        return "Desconhecido"
-
-def get_monitor_info():
-    """Retorna uma lista de dicionários com informações sobre cada monitor conectado."""
-    monitors = []
-    try:
-        if platform.system() == "Windows" and wmi:
-            c = wmi.WMI(namespace='root\\wmi')
-            monitor_info = c.WmiMonitorID()
-            for monitor in monitor_info:
-                manufacturer = "".join(
-                    chr(i) for i in monitor.ManufacturerName if i != 0).strip()
-                serial_number = "".join(
-                    chr(i) for i in monitor.SerialNumberID if i != 0).strip()
-                model_name = "".join(
-                    chr(i) for i in monitor.UserFriendlyName if i != 0).strip()
+def get_monitors() -> list[dict]:
+    """Sempre devolve uma lista (antes podia devolver texto de erro, o que quebrava a GUI)."""
+    monitors: list[dict] = []
+    conn = _wmi("root\\wmi")
+    if conn:
+        try:
+            for monitor in conn.WmiMonitorID():
                 monitors.append({
-                    "manufacturer": manufacturer or "Desconhecido",
-                    "model": model_name or "Desconhecido",
-                    "serial_number": serial_number or "Desconhecido"
+                    "manufacturer": _decode_wmi_string(monitor.ManufacturerName) or UNKNOWN,
+                    "model": _decode_wmi_string(monitor.UserFriendlyName) or UNKNOWN,
+                    "serial_number": _decode_wmi_string(monitor.SerialNumberID) or UNKNOWN,
                 })
-            return monitors if monitors else "Nenhum monitor detectado"
-
-        elif platform.system() == "Linux":
-            try:
-                output = subprocess.check_output(
-                    "xrandr", shell=True, stderr=subprocess.DEVNULL).decode()
-                connected_monitors = [
-                    line for line in output.splitlines() if " connected " in line]
-                for line in connected_monitors:
-                    parts = line.split()
-                    device_name = parts[0]
-                    resolution = "N/A"
-                    for part in parts:
-                        if 'x' in part and '+' in part:
-                            resolution = part.split('+')[0]
-                            break
-                    monitors.append({
-                        "device_name": device_name,
-                        "resolution": resolution
-                    })
-                return monitors if monitors else "Nenhum monitor detectado"
-            except Exception:
-                return "xrandr não disponível"
-        else:
-            return "Não disponível neste SO"
-            
-    # ALTERAÇÃO PRINCIPAL AQUI: Capturamos o erro 'e' e o exibimos.
-    except Exception as e:
-        return f"Erro ao obter informações do monitor: {e}"
-
-def get_inventory_data():
-    """Coleta todos os dados de hardware e software da máquina local."""
-    data = {}
-    uname = platform.uname()
-
-    # --- Dados manuais / a serem preenchidos ---
-    data['id_patrimonio'] = ""
-    data['fabricante'] = ""
-    data['data_compra'] = ""
-    data['fornecedor'] = ""
-    data['custo'] = ""
-    data['garantia_venc'] = ""
-    data['local_fisico'] = ""
-    data['centro_custo'] = ""
-    data['usuario_designado'] = getpass.getuser()  # Pega o usuário logado
-    data['departamento'] = ""
-    data['status'] = "Em uso"
-    data['ultima_manutencao'] = ""
-
-    # --- Coleta automática ---
-    data['hostname'] = uname.node
-    data['serial_number'] = get_serial_number()
-    data['device_model'] = get_device_model()
-
-    if uname.system == "Windows" and wmi:
-        try:
-            c = wmi.WMI()
-            os_info = c.Win32_OperatingSystem()[0]
-            data['os'] = os_info.Caption.strip()
-            data['architecture'] = os_info.OSArchitecture.strip()
-            cpu_info = c.Win32_Processor()[0]
-            data['cpu_model'] = cpu_info.Name.strip()
         except Exception:
-            data['os'] = f"Windows {uname.release}"
-            data['architecture'] = uname.machine
-            data['cpu_model'] = platform.processor()
-    else:
-        data['os'] = f"{uname.system} {uname.release}"
-        data['architecture'] = uname.machine
-        data['cpu_model'] = platform.processor()
+            return []
+    elif IS_LINUX:
+        output = _run(["xrandr", "--query"]) or ""
+        for line in output.splitlines():
+            if " connected" not in line:
+                continue
+            resolution = re.search(r"(\d+x\d+)\+\d+\+\d+", line)
+            monitors.append({
+                "device_name": line.split()[0],
+                "resolution": resolution.group(1) if resolution else "N/A",
+            })
+    return monitors
 
-    data['cpu_cores_physical'] = psutil.cpu_count(logical=False)
-    data['cpu_cores_logical'] = psutil.cpu_count(logical=True)
-    memoria = psutil.virtual_memory()
-    data['ram_total_gb'] = round(memoria.total / (1024**3), 2)
-    data['ram_slots'] = get_ram_slots()
 
+def get_disks() -> list[dict]:
     disks = []
-    for particao in psutil.disk_partitions():
-        if 'loop' in particao.opts or particao.fstype == '':
+    for partition in psutil.disk_partitions():
+        if "loop" in partition.opts or not partition.fstype or partition.device.startswith("/dev/loop"):
             continue
         try:
-            uso = psutil.disk_usage(particao.mountpoint)
-            disks.append({
-                'device': particao.device, 'mountpoint': particao.mountpoint,
-                'total_gb': round(uso.total / (1024**3), 2),
-                'used_gb': round(uso.used / (1024**3), 2), 'percent_used': uso.percent
-            })
-        except PermissionError:
+            usage = psutil.disk_usage(partition.mountpoint)
+        except (PermissionError, OSError):
             continue
-    data['disks'] = disks
+        disks.append({
+            "device": partition.device,
+            "mountpoint": partition.mountpoint,
+            "total_gb": round(usage.total / 1024**3, 2),
+            "used_gb": round(usage.used / 1024**3, 2),
+            "percent_used": usage.percent,
+        })
+    return disks
 
-    data['mac_address'] = ':'.join(re.findall('..', '%012x' % uuid.getnode()))
+
+def get_mac_address() -> str:
+    return ":".join(re.findall("..", f"{uuid.getnode():012x}"))
+
+
+def get_ip_address() -> str:
+    """IP da interface de saída principal.
+
+    gethostbyname(hostname) costuma devolver 127.0.1.1 no Linux; conectar um
+    socket UDP não envia nenhum pacote, só pergunta ao SO qual interface usaria.
+    """
     try:
-        data['ip_address'] = socket.gethostbyname(socket.gethostname())
-    except socket.gaierror:
-        data['ip_address'] = '127.0.0.1'
-
-    data['last_updated'] = datetime.datetime.now().isoformat()
-    data['storage_health'] = get_storage_health()
-    data['gpu_info'] = get_gpu_info()
-    data['windows_update_status'] = get_windows_update_status()
-    data['installed_software'] = get_installed_software()
-    data['monitors'] = get_monitor_info()  # <-- CHAMADA DA NOVA FUNÇÃO
-
-    return data
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("8.8.8.8", 80))
+            return sock.getsockname()[0]
+    except OSError:
+        try:
+            return socket.gethostbyname(socket.gethostname())
+        except OSError:
+            return "127.0.0.1"
 
 
-def send_data_to_api(data):
-    """Envia os dados coletados em formato JSON para a API."""
+def get_logged_user() -> str:
     try:
-        # Converte qualquer dado não serializável (como datetime) para string
-        payload = json.dumps(data, default=str)
-        headers = {'Content-Type': 'application/json'}
-        response = requests.post(
-            API_URL, data=payload, headers=headers, timeout=10)
-
-        if response.status_code == 200:
-            print("SUCESSO: Dados de inventário enviados com sucesso.")
-            print(f"Resposta do servidor: {response.json()}")
-        else:
-            print(
-                f"ERRO: Falha ao enviar dados. Status: {response.status_code}")
-            print(f"Resposta: {response.text}")
-
-    except requests.exceptions.RequestException as e:
-        print(
-            f"ERRO DE CONEXÃO: Não foi possível conectar à API em {API_URL}.")
-        print(f"Detalhes: {e}")
+        return getpass.getuser()
+    except Exception:
+        return UNKNOWN
 
 
-if __name__ == "__main__":
-    print("Coletando dados de inventário...")
-    inventory_data = get_inventory_data()
-
-    print("\nDados Coletados:")
-    # Imprime os dados de forma legível para verificação
-    print(json.dumps(inventory_data, indent=4, default=str))
-
-    print("\nEnviando dados para o servidor de inventário...")
-    send_data_to_api(inventory_data)
+def get_inventory_data() -> dict:
+    """Coleta tudo. Envia só dados da máquina; campos administrativos ficam com a equipe."""
+    os_name, architecture, cpu_model = get_os_info()
+    return {
+        "hostname": get_hostname(),
+        "serial_number": get_serial_number(),
+        "device_model": get_device_model(),
+        "os": os_name,
+        "architecture": architecture,
+        "cpu_model": cpu_model,
+        "cpu_cores_physical": psutil.cpu_count(logical=False),
+        "cpu_cores_logical": psutil.cpu_count(logical=True),
+        "ram_total_gb": round(psutil.virtual_memory().total / 1024**3, 2),
+        "ram_slots": get_ram_slots(),
+        "mac_address": get_mac_address(),
+        "ip_address": get_ip_address(),
+        "logged_user": get_logged_user(),
+        "disks": get_disks(),
+        "storage_health": get_storage_health(),
+        "gpu_info": get_gpu_info(),
+        "windows_update_status": get_windows_update_status(),
+        "installed_software": get_installed_software(),
+        "monitors": get_monitors(),
+        "last_updated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
