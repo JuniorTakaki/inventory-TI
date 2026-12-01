@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  qualidade:
+    name: Lint, segurança e testes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Instalar dependências
+        run: pip install -r requirements-dev.txt
+
+      - name: Lint (flake8)
+        run: flake8 .
+
+      - name: Análise estática de segurança (Bandit)
+        run: bandit -r agent server gui -ll
+
+      - name: Vulnerabilidades nas dependências (pip-audit)
+        run: pip-audit -r requirements-server.txt -r requirements-agent.txt
+
+      - name: Testes (pytest)
+        run: pytest -v
+
+  agente-windows:
+    name: Coleta real no Windows (WMI)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Instalar dependências do agente
+        run: pip install -r requirements-agent.txt
+
+      - name: Coletar sem enviar
+        run: python -m agent --dry-run
+
+  docker:
+    name: Build e smoke test da imagem
+    needs: qualidade
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build da imagem
+        run: docker build -t inventory-ti:ci .
+
+      - name: Subir o container e checar o /health
+        run: |
+          docker run -d --name api -e INVENTORY_API_TOKEN=ci-token-0123456789 -p 5000:5000 inventory-ti:ci
+          for i in $(seq 1 20); do
+            if curl -fsS http://localhost:5000/health; then exit 0; fi
+            sleep 1
+          done
+          docker logs api
+          exit 1
+
+      - name: Rejeitar requisição sem token
+        run: |
+          code=$(curl -s -o /dev/null -w "%{http_code}" -X POST http://localhost:5000/api/inventory \
+            -H "Content-Type: application/json" -d '{"hostname":"x"}')
+          test "$code" = "401"
