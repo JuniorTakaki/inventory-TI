@@ -1,0 +1,215 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_icon, prio_icon %}
+{% block title %}{{ asset.hostname }} · Inventário de TI{% endblock %}
+{% block content %}
+<nav class="breadcrumb"><a href="{{ url_for('web.dashboard') }}">Ativos</a> <span>›</span> <span class="mono">{{ asset.hostname }}</span></nav>
+
+<header class="asset-header">
+  <div>
+    <h1 class="mono">{{ asset.hostname }}</h1>
+    <p class="muted">{{ asset.device_model or 'Modelo desconhecido' }} · {{ asset.os or 'SO desconhecido' }}</p>
+  </div>
+  <div class="asset-meta">
+    <span class="badge badge-{{ status_class(asset.status) }}">{{ asset.status or '—' }}</span>
+    <span class="muted {{ 'warn' if asset.last_updated | is_stale }}" title="{{ asset.last_updated | datetime_br }}">
+      Coletado {{ asset.last_updated | time_ago }}
+    </span>
+    <a class="button primary" href="{{ url_for('web.new_ticket', hostname=asset.hostname) }}">Abrir ticket</a>
+  </div>
+</header>
+
+<section class="grid">
+  <article class="card">
+    <h2>Sistema</h2>
+    <dl>
+      <dt>Sistema operacional</dt><dd>{{ asset.os or '—' }}</dd>
+      <dt>Arquitetura</dt><dd>{{ asset.architecture or '—' }}</dd>
+      <dt>Windows Update</dt><dd>{{ asset.windows_update_status or '—' }}</dd>
+      <dt>Número de série</dt><dd class="mono">{{ asset.serial_number or '—' }}</dd>
+    </dl>
+  </article>
+
+  <article class="card">
+    <h2>Processador e memória</h2>
+    <dl>
+      <dt>CPU</dt><dd>{{ asset.cpu_model or '—' }}</dd>
+      <dt>Núcleos / threads</dt><dd>{{ asset.cpu_cores_physical or '—' }} / {{ asset.cpu_cores_logical or '—' }}</dd>
+      <dt>Memória RAM</dt><dd>{{ '%.1f GB' | format(asset.ram_total_gb) if asset.ram_total_gb is not none else '—' }}</dd>
+      <dt>Slots</dt><dd>{{ asset.ram_slots or '—' }}</dd>
+      <dt>GPU</dt><dd>{{ asset.gpu_info or '—' }}</dd>
+    </dl>
+  </article>
+
+  <article class="card">
+    <h2>Rede</h2>
+    <dl>
+      <dt>Endereço IP</dt><dd class="mono">{{ asset.ip_address or '—' }}</dd>
+      <dt>Endereço MAC</dt><dd class="mono">{{ asset.mac_address or '—' }}</dd>
+      <dt>Usuário logado</dt><dd>{{ asset.logged_user or '—' }}</dd>
+    </dl>
+  </article>
+
+  <article class="card">
+    <h2>Armazenamento</h2>
+    <p class="muted small">Saúde: {{ asset.storage_health or '—' }}</p>
+    {% for disk in asset.disks if disk is mapping %}
+      <div class="disk">
+        <div class="disk-head">
+          <span class="mono">{{ disk.mountpoint }}</span>
+          <span class="{{ 'danger' if (disk.percent_used or 0) >= disk_alert }}">{{ disk.percent_used }}%</span>
+        </div>
+        <span class="bar bar-wide {{ 'bar-danger' if (disk.percent_used or 0) >= disk_alert }}">
+          <span class="bar-fill {{ disk.percent_used | bar_class }}"></span>
+        </span>
+        <p class="muted small">{{ '%.1f' | format(disk.used_gb or 0) }} de {{ '%.1f' | format(disk.total_gb or 0) }} GB</p>
+      </div>
+    {% else %}
+      <p class="muted">Nenhum disco coletado.</p>
+    {% endfor %}
+  </article>
+
+  <article class="card">
+    <h2>Monitores</h2>
+    {% for monitor in asset.monitors if monitor is mapping %}
+      <p>
+        {% if monitor.device_name %}
+          <span class="mono">{{ monitor.device_name }}</span> <span class="muted">{{ monitor.resolution }}</span>
+        {% else %}
+          {{ monitor.manufacturer }} {{ monitor.model }}
+          {% if monitor.serial_number and monitor.serial_number != 'Desconhecido' %}
+            <span class="muted mono small">S/N {{ monitor.serial_number }}</span>
+          {% endif %}
+        {% endif %}
+      </p>
+    {% else %}
+      <p class="muted">Nenhum monitor detectado.</p>
+    {% endfor %}
+  </article>
+
+  <article class="card">
+    <h2>Softwares <span class="count">{{ asset.installed_software | length }}</span></h2>
+    {% if asset.installed_software %}
+      <label class="sr-only" for="software-filter">Filtrar softwares</label>
+      <input id="software-filter" type="search" placeholder="Filtrar softwares" data-filter="#software-list">
+      <ul id="software-list" class="software-list">
+        {% for item in asset.installed_software %}<li>{{ item }}</li>{% endfor %}
+      </ul>
+    {% else %}
+      <p class="muted">Nenhum software coletado.</p>
+    {% endif %}
+  </article>
+</section>
+
+<section class="asset-lower">
+  <article class="card" id="tickets">
+    <h2>Tickets <span class="count">{{ tickets | length }}</span></h2>
+    {% if tickets %}
+      <div class="issue-group embedded">
+        {% for ticket in tickets %}
+          <a class="issue-row compact" href="{{ url_for('web.ticket_detail', ticket_id=ticket.id) }}">
+            {{ status_icon(ticket.status) }}
+            <span class="issue-id">{{ ticket.id | ticket_key }}</span>
+            <span class="issue-title">{{ ticket.title }}</span>
+            {{ prio_icon(ticket.priority) }}
+            <span class="issue-meta">{{ ticket.updated_at | time_ago }}</span>
+          </a>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="muted">Nenhum ticket para este device.</p>
+    {% endif %}
+  </article>
+
+  <article class="card" id="manutencao">
+    <h2>Status e manutenção</h2>
+    <form method="post" action="{{ url_for('web.update_status', hostname=asset.hostname) }}" class="stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label for="status">Status do ativo</label>
+      <span class="select"><select id="status" name="status">
+        {% for option in status_options %}
+          <option value="{{ option }}" {{ 'selected' if option == asset.status }}>{{ option }}</option>
+        {% endfor %}
+      </select></span>
+      <label for="description">Relatório de manutenção <span class="muted">(opcional)</span></label>
+      <textarea id="description" name="description" rows="3" maxlength="2000" placeholder="Ex.: troca do SSD e reinstalação do Windows"></textarea>
+      <label for="technician">Técnico</label>
+      <input id="technician" name="technician" maxlength="100" value="{{ current_user.name }}" placeholder="Obrigatório se houver relatório">
+      <button type="submit" class="button secondary">Salvar</button>
+    </form>
+
+    <h3>Histórico</h3>
+    {% if logs %}
+      <ol class="timeline">
+        {% for log in logs %}
+          <li>
+            <p class="small muted">{{ log.maintenance_date }} · {{ log.technician }}</p>
+            <p>{{ log.description }}</p>
+          </li>
+        {% endfor %}
+      </ol>
+    {% else %}
+      <p class="muted">Nenhuma manutenção registrada.</p>
+    {% endif %}
+  </article>
+
+  <article class="card" id="historico">
+    <h2>Histórico de alterações <span class="count">{{ history | length }}</span></h2>
+    {% if history %}
+      <div class="chips" role="group" aria-label="Filtrar histórico">
+        <button type="button" class="chip active" data-history-filter="">Tudo</button>
+        {% for category in history_categories %}
+          <button type="button" class="chip" data-history-filter="{{ category }}">{{ category_labels[category] }}</button>
+        {% endfor %}
+      </div>
+      <ol class="timeline history">
+        {% for event in history %}
+          <li data-category="{{ event.category }}" class="cat-{{ event.category }}">
+            <p class="small muted">
+              <span title="{{ event.changed_at | datetime_br }}">{{ event.changed_at | datetime_br }}</span>
+              · {{ category_labels.get(event.category, event.category) }} · {{ event.source }}
+            </p>
+            <p>{{ event.summary }}</p>
+            {% if event.field == 'installed_software' %}
+              <details class="small">
+                <summary>Ver lista completa</summary>
+                {% if event.added %}<p class="ok">Instalados: {{ event.added | join(', ') }}</p>{% endif %}
+                {% if event.removed %}<p class="danger">Removidos: {{ event.removed | join(', ') }}</p>{% endif %}
+              </details>
+            {% endif %}
+          </li>
+        {% endfor %}
+      </ol>
+    {% else %}
+      <p class="muted">Nenhuma alteração registrada ainda.</p>
+    {% endif %}
+  </article>
+</section>
+
+<section class="grid-admin">
+  <article class="card" id="administrativo">
+    <h2>Dados administrativos</h2>
+    <p class="muted small">Preenchidos pela equipe. A coleta automática não altera estes campos.</p>
+    <form method="post" action="{{ url_for('web.update_manual', hostname=asset.hostname) }}" class="form-grid form-grid-4">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {% set fields = [
+        ('id_patrimonio', 'ID de patrimônio', 'text'), ('fabricante', 'Fabricante', 'text'),
+        ('usuario_designado', 'Usuário designado', 'text'), ('departamento', 'Departamento', 'text'),
+        ('local_fisico', 'Local físico', 'text'), ('centro_custo', 'Centro de custo', 'text'),
+        ('fornecedor', 'Fornecedor', 'text'), ('custo', 'Custo (R$)', 'text'),
+        ('data_compra', 'Data da compra', 'date'), ('garantia_venc', 'Vencimento da garantia', 'date'),
+      ] %}
+      {% for name, label, kind in fields %}
+        {% set value = asset[name] %}
+        {% if name == 'custo' and value is number %}{% set value = ('%.2f' | format(value)) | replace('.', ',') %}{% endif %}
+        <div>
+          <label for="{{ name }}">{{ label }}</label>
+          <input id="{{ name }}" name="{{ name }}" type="{{ kind }}" maxlength="200"
+                 value="{{ value if value is not none else '' }}"
+                 {% if name == 'custo' %}inputmode="decimal" placeholder="4500,00"{% endif %}>
+        </div>
+      {% endfor %}
+      <div class="form-actions"><button type="submit" class="button secondary">Salvar dados</button></div>
+    </form>
+  </article>
+</section>
+{% endblock %}

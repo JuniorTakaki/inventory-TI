@@ -16,3 +16,10 @@ data/
 # Editores
 .vscode/
 .idea/
+
+# Build do executável do agente (PyInstaller)
+build/
+dist/
+*.spec
+agent.env
+agent.log*

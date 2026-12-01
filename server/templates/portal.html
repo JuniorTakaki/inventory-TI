@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_icon %}
+{% block title %}Meus chamados · Central de chamados{% endblock %}
+{% block content %}
+<header class="portal-hero">
+  <div>
+    <h1>Olá, {{ current_user.name.split()[0] }}</h1>
+    <p class="muted">Abra um chamado para o suporte de TI e acompanhe as respostas por aqui.</p>
+  </div>
+  <a class="button primary" href="{{ url_for('web.portal_new') }}">Abrir chamado</a>
+</header>
+
+<header class="page-header">
+  <h2>Meus chamados</h2>
+  <nav class="tabs" aria-label="Escopo">
+    <a href="{{ url_for('web.portal') }}" class="{{ 'active' if scope == 'abertos' }}">Em aberto <span class="count">{{ open_count }}</span></a>
+    <a href="{{ url_for('web.portal', status='encerrados') }}" class="{{ 'active' if scope == 'encerrados' }}">Encerrados</a>
+  </nav>
+</header>
+
+{% if tickets %}
+  <section class="issue-group">
+    {% for ticket in tickets %}
+      <a class="issue-row portal-row" href="{{ url_for('web.portal_ticket', ticket_id=ticket.id) }}">
+        {{ status_icon(ticket.status) }}
+        <span class="issue-id">{{ ticket.id | ticket_key }}</span>
+        <span class="issue-title">{{ ticket.title }}</span>
+        <span class="badge badge-{{ status_class(ticket.status) }}">{{ ticket.status }}</span>
+        <span class="issue-meta">{{ ticket.updated_at | time_ago }}</span>
+      </a>
+    {% endfor %}
+  </section>
+{% else %}
+  <section class="empty">
+    <h2>{{ 'Nenhum chamado em aberto' if scope == 'abertos' else 'Nenhum chamado encerrado' }}</h2>
+    <p class="muted">Precisa de ajuda com computador, acesso ou programa? Abra um chamado.</p>
+  </section>
+{% endif %}
+{% endblock %}

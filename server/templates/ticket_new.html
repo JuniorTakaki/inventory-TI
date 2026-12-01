@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Novo ticket · Inventário de TI{% endblock %}
+{% block content %}
+<nav class="breadcrumb"><a href="{{ url_for('web.tickets') }}">Tickets</a> <span>›</span> <span>Novo ticket</span></nav>
+<form method="post" action="{{ url_for('web.new_ticket') }}" class="composer-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <div class="composer-body">
+    <label class="sr-only" for="title">Título</label>
+    <input id="title" name="title" class="title-input" required minlength="3" maxlength="150" autofocus
+           value="{{ form.get('title', '') }}" placeholder="Título do ticket">
+    <label class="sr-only" for="description">Descrição</label>
+    <textarea id="description" name="description" class="desc-input" required maxlength="5000"
+              placeholder="Descreva o problema: o que aconteceu, desde quando, o que já foi tentado">{{ form.get('description', '') }}</textarea>
+  </div>
+  <div class="pill-row">
+    <span class="pill-field select" title="Device vinculado">
+      <label class="sr-only" for="asset_hostname">Device</label>
+      <select id="asset_hostname" name="asset_hostname">
+        <option value="">Sem device</option>
+        {% for asset in assets %}
+          <option value="{{ asset.hostname }}" {{ 'selected' if asset.hostname == form.get('asset_hostname') }}>{{ asset.hostname }}</option>
+        {% endfor %}
+      </select>
+    </span>
+    <span class="pill-field select" title="Prioridade">
+      <label class="sr-only" for="priority">Prioridade</label>
+      <select id="priority" name="priority">
+        {% for option in priorities %}
+          <option value="{{ option }}" {{ 'selected' if option == form.get('priority') }}>Prioridade: {{ option }}</option>
+        {% endfor %}
+      </select>
+    </span>
+    <span class="pill-field select" title="Categoria">
+      <label class="sr-only" for="category">Categoria</label>
+      <select id="category" name="category">
+        {% for option in categories %}
+          <option value="{{ option }}" {{ 'selected' if option == form.get('category') }}>{{ option }}</option>
+        {% endfor %}
+      </select>
+    </span>
+    <span class="pill-field">
+      <label class="sr-only" for="technician">Técnico</label>
+      <input id="technician" name="technician" maxlength="100" value="{{ form.get('technician', '') }}" placeholder="Técnico responsável">
+    </span>
+    <span class="pill-field">
+      <label class="sr-only" for="requester">Solicitante</label>
+      <input id="requester" name="requester" maxlength="100" value="{{ form.get('requester', '') }}" placeholder="Solicitante">
+    </span>
+  </div>
+  <div class="composer-actions">
+    <a class="link" href="{{ url_for('web.tickets') }}">Cancelar</a>
+    <button type="submit" class="button primary">Criar ticket</button>
+  </div>
+</form>
+{% endblock %}

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Inventário de TI{% endblock %}</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="{{ url_for('static', filename='app.js') }}" defer></script>
+</head>
+<body>
+  {% if current_user %}
+  {% set section = request.endpoint or '' %}
+  <header class="topbar">
+    <div class="topbar-inner">
+      {% if current_user.role == 'suporte' %}
+        <a class="brand" href="{{ url_for('web.dashboard') }}"><span class="brand-mark" aria-hidden="true"></span>Inventário de TI</a>
+        <nav class="topnav">
+          <a href="{{ url_for('web.dashboard') }}" class="{{ 'active' if section in ('web.dashboard', 'web.asset_detail') }}">Ativos</a>
+          <a href="{{ url_for('web.tickets') }}" class="{{ 'active' if section in ('web.tickets', 'web.ticket_detail', 'web.new_ticket') }}">Tickets</a>
+          <a href="{{ url_for('web.users') }}" class="{{ 'active' if section == 'web.users' }}">Usuários</a>
+          <a href="{{ url_for('web.account') }}" class="user-link {{ 'active' if section == 'web.account' }}" title="Minha conta">
+            <span class="avatar">{{ current_user.name | initials }}</span>
+          </a>
+          <form method="post" action="{{ url_for('web.logout') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="link-button">Sair</button>
+          </form>
+          <a class="nav-cta" href="{{ url_for('web.new_ticket') }}" data-shortcut="c">Novo ticket<kbd>C</kbd></a>
+        </nav>
+      {% else %}
+        <a class="brand" href="{{ url_for('web.portal') }}"><span class="brand-mark" aria-hidden="true"></span>Central de chamados</a>
+        <nav class="topnav">
+          <a href="{{ url_for('web.portal') }}" class="{{ 'active' if section in ('web.portal', 'web.portal_ticket') }}">Meus chamados</a>
+          <a href="{{ url_for('web.account') }}" class="{{ 'active' if section == 'web.account' }}">Minha conta</a>
+          <form method="post" action="{{ url_for('web.logout') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="link-button">Sair</button>
+          </form>
+          <a class="nav-cta" href="{{ url_for('web.portal_new') }}" data-shortcut="c">Abrir chamado<kbd>C</kbd></a>
+        </nav>
+      {% endif %}
+    </div>
+  </header>
+  {% endif %}
+  <main class="container">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% for category, message in messages %}
+        <div class="flash flash-{{ category }}" role="status">{{ message }}</div>
+      {% endfor %}
+    {% endwith %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

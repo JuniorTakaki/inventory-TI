@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_icon, prio_icon, avatar %}
+{% block title %}Tickets · Inventário de TI{% endblock %}
+{% block content %}
+<header class="page-header">
+  <h1>Tickets <span class="count">{{ total }}</span></h1>
+  <nav class="tabs" aria-label="Escopo">
+    {% for value, label in [('abertos', 'Abertos'), ('encerrados', 'Encerrados'), ('todos', 'Todos')] %}
+      <a href="{{ url_for('web.tickets', status=value, priority=priority or None, q=search or None) }}"
+         class="{{ 'active' if scope == value }}">{{ label }}</a>
+    {% endfor %}
+  </nav>
+</header>
+
+<form class="filters" method="get" action="{{ url_for('web.tickets') }}">
+  <input type="hidden" name="status" value="{{ scope }}">
+  <label class="sr-only" for="q">Buscar</label>
+  <input id="q" name="q" type="search" value="{{ search }}" placeholder="Buscar por título, device, solicitante ou TK-número" data-shortcut-focus="/">
+  <label class="sr-only" for="priority">Prioridade</label>
+  <span class="select">
+    <select id="priority" name="priority" data-autosubmit>
+      <option value="">Todas as prioridades</option>
+      {% for option in priorities %}
+        <option value="{{ option }}" {{ 'selected' if option == priority }}>{{ option }}</option>
+      {% endfor %}
+    </select>
+  </span>
+  <button type="submit" class="button">Filtrar</button>
+</form>
+
+{% for status, items in groups %}
+  <section class="issue-group" aria-label="{{ status }}">
+    <header class="issue-group-head">{{ status_icon(status) }} {{ status }} <span class="count">{{ items | length }}</span></header>
+    {% for ticket in items %}
+      <a class="issue-row" href="{{ url_for('web.ticket_detail', ticket_id=ticket.id) }}">
+        {{ prio_icon(ticket.priority) }}
+        <span class="issue-id">{{ ticket.id | ticket_key }}</span>
+        <span class="issue-title">{{ ticket.title }}</span>
+        <span class="hide-sm">{% if ticket.asset_hostname %}<span class="device-chip">{{ ticket.asset_hostname }}</span>{% endif %}</span>
+        <span class="issue-meta hide-sm">{{ ticket.category }}</span>
+        {{ avatar(ticket.technician) }}
+        <span class="issue-meta">{{ ticket.updated_at | time_ago }}</span>
+      </a>
+    {% endfor %}
+  </section>
+{% else %}
+  <section class="empty">
+    <h2>{{ 'Nenhum ticket aberto' if scope == 'abertos' and not search and not priority else 'Nenhum ticket encontrado' }}</h2>
+    <p class="muted">Abra um ticket pela página do device ou com a tecla <kbd>C</kbd>.</p>
+  </section>
+{% endfor %}
+{% endblock %}

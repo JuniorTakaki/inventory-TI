@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_icon, prio_icon, avatar %}
+{% block title %}{{ ticket.id | ticket_key }} {{ ticket.title }} · Inventário de TI{% endblock %}
+{% block content %}
+{% set key = ticket.id | ticket_key %}
+<nav class="breadcrumb">
+  <a href="{{ url_for('web.tickets') }}">Tickets</a> <span>›</span> <span class="mono">{{ key }}</span>
+</nav>
+
+<section class="ticket-layout">
+  <div class="ticket-main">
+    <h1>{{ ticket.title }}</h1>
+    <div class="ticket-description pre">{{ ticket.description }}</div>
+
+    <h2 id="atividade">Atividade</h2>
+    <ol class="activity">
+      {% for update in ticket.updates %}
+        {% if update.kind in ('comentario', 'interno') %}
+          <li>
+            {{ avatar(update.author) }}
+            <div class="comment {{ 'internal' if update.kind == 'interno' }}">
+              <p class="comment-head"><strong>{{ update.author }}</strong> <span title="{{ update.created_at | datetime_br }}">{{ update.created_at | time_ago }}</span>
+                {% if update.kind == 'interno' %}<span class="badge badge-warn">Nota interna</span>{% endif %}</p>
+              <div class="comment-body pre">{{ update.message }}</div>
+            </div>
+          </li>
+        {% else %}
+          <li>
+            <span class="event-dot" aria-hidden="true"></span>
+            <span><strong>{{ update.author }}</strong> · {{ update.message }} · <span title="{{ update.created_at | datetime_br }}">{{ update.created_at | time_ago }}</span></span>
+          </li>
+        {% endif %}
+      {% endfor %}
+    </ol>
+
+    <form method="post" action="{{ url_for('web.update_ticket', ticket_id=ticket.id) }}" class="composer" id="atualizar">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label class="sr-only" for="message">Comentário</label>
+      <textarea id="message" name="message" maxlength="5000" required placeholder="Deixe um comentário: o que foi feito, próximo passo, retorno do usuário"></textarea>
+      <div class="composer-foot">
+        <label class="check"><input type="checkbox" name="internal" value="1"> Nota interna <span class="muted">(o solicitante não vê)</span></label>
+        <button type="submit" class="button primary">Comentar</button>
+      </div>
+    </form>
+  </div>
+
+  <aside class="properties" aria-label="Propriedades">
+    <p class="prop-title mono">{{ key }} · {{ ticket.category }}</p>
+    <form method="post" action="{{ url_for('web.update_ticket', ticket_id=ticket.id) }}" id="propriedades">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="prop">
+        <span>Status</span>
+        <span class="select"><select name="status" data-autosubmit aria-label="Status">
+          {% for option in statuses %}<option value="{{ option }}" {{ 'selected' if option == ticket.status }}>{{ option }}</option>{% endfor %}
+        </select></span>
+      </div>
+      <div class="prop">
+        <span>Prioridade</span>
+        <span class="select"><select name="priority" data-autosubmit aria-label="Prioridade">
+          {% for option in priorities %}<option value="{{ option }}" {{ 'selected' if option == ticket.priority }}>{{ option }}</option>{% endfor %}
+        </select></span>
+      </div>
+      <div class="prop">
+        <span>Device</span>
+        <span class="select"><select name="asset_hostname" data-autosubmit aria-label="Device vinculado">
+          <option value="">Sem device</option>
+          {% if requester_devices %}
+            <optgroup label="Do solicitante">
+              {% for asset in assets if asset.hostname in requester_devices %}
+                <option value="{{ asset.hostname }}" {{ 'selected' if asset.hostname == ticket.asset_hostname }}>{{ asset.hostname }}</option>
+              {% endfor %}
+            </optgroup>
+            <optgroup label="Todos os devices">
+          {% endif %}
+          {% for asset in assets if asset.hostname not in requester_devices %}
+            <option value="{{ asset.hostname }}" {{ 'selected' if asset.hostname == ticket.asset_hostname }}>{{ asset.hostname }}</option>
+          {% endfor %}
+          {% if requester_devices %}</optgroup>{% endif %}
+        </select></span>
+      </div>
+      <div class="prop">
+        <span>Técnico</span>
+        <input name="technician" maxlength="100" value="{{ ticket.technician or '' }}" placeholder="Sem técnico" aria-label="Técnico">
+      </div>
+      <noscript><button type="submit" class="button small">Aplicar</button></noscript>
+    </form>
+
+    <div class="quick-actions">
+      {% if ticket.technician != current_user.name %}
+        <form method="post" action="{{ url_for('web.update_ticket', ticket_id=ticket.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="technician" value="{{ current_user.name }}">
+          {% if ticket.status == 'Aberto' %}<input type="hidden" name="status" value="Em andamento">{% endif %}
+          <button type="submit" class="button small">Assumir</button>
+        </form>
+      {% endif %}
+      {% if ticket.status not in closed_statuses %}
+        <form method="post" action="{{ url_for('web.update_ticket', ticket_id=ticket.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="status" value="Resolvido">
+          <button type="submit" class="button small">Resolver</button>
+        </form>
+      {% else %}
+        <form method="post" action="{{ url_for('web.update_ticket', ticket_id=ticket.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="status" value="Aberto">
+          <button type="submit" class="button small">Reabrir</button>
+        </form>
+      {% endif %}
+    </div>
+
+    <hr class="prop-divider">
+    <div class="prop"><span>Solicitante</span><span>{{ ticket.requester or '—' }}{% if requester_user %} <span class="muted small mono">@{{ requester_user.username }}</span>{% endif %}</span></div>
+    {% if requester_user %}<div class="prop"><span>Origem</span><span><span class="badge badge-accent">Portal do usuário</span></span></div>{% endif %}
+    <div class="prop"><span>Aberto</span><span title="{{ ticket.created_at | datetime_br }}">{{ ticket.created_at | time_ago }}</span></div>
+    <div class="prop"><span>Atualizado</span><span title="{{ ticket.updated_at | datetime_br }}">{{ ticket.updated_at | time_ago }}</span></div>
+    {% if ticket.closed_at %}<div class="prop"><span>Encerrado</span><span>{{ ticket.closed_at | datetime_br }}</span></div>{% endif %}
+
+    <hr class="prop-divider">
+    <p class="prop-title">Device</p>
+    {% if ticket.asset_hostname %}
+      <a class="device-card" href="{{ url_for('web.asset_detail', hostname=ticket.asset_hostname) }}">
+        <p class="mono">{{ ticket.asset_hostname }}</p>
+        <p class="muted small">{{ ticket.device_model or 'Modelo desconhecido' }}</p>
+        <p class="small"><span class="badge badge-{{ status_class(ticket.asset_status) }}">{{ ticket.asset_status or '—' }}</span>
+          <span class="muted">{{ ticket.usuario_designado or ticket.logged_user or '' }}</span></p>
+      </a>
+      <a class="link" href="{{ url_for('web.asset_detail', hostname=ticket.asset_hostname) }}#historico">Ver histórico do device →</a>
+    {% else %}
+      <p class="muted small">Nenhum device vinculado. Escolha um no campo Device acima.</p>
+    {% endif %}
+  </aside>
+</section>
+{% endblock %}

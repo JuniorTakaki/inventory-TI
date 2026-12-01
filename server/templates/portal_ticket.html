@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_icon, avatar %}
+{% block title %}{{ ticket.id | ticket_key }} · Central de chamados{% endblock %}
+{% block content %}
+{% set closed = ticket.status in closed_statuses %}
+<nav class="breadcrumb">
+  <a href="{{ url_for('web.portal') }}">Meus chamados</a> <span>›</span> <span class="mono">{{ ticket.id | ticket_key }}</span>
+</nav>
+
+<section class="ticket-layout">
+  <div class="ticket-main">
+    <h1>{{ ticket.title }}</h1>
+    <div class="ticket-description pre">{{ ticket.description }}</div>
+
+    <h2>Andamento</h2>
+    <ol class="activity">
+      {% for update in ticket.updates %}
+        {% if update.kind == 'comentario' %}
+          <li>
+            {{ avatar(update.author) }}
+            <div class="comment {{ 'mine' if update.author == current_user.name }}">
+              <p class="comment-head"><strong>{{ 'Você' if update.author == current_user.name else update.author }}</strong>
+                <span title="{{ update.created_at | datetime_br }}">{{ update.created_at | time_ago }}</span></p>
+              <div class="comment-body pre">{{ update.message }}</div>
+            </div>
+          </li>
+        {% elif update.message.startswith('Status:') or update.kind == 'sistema' %}
+          <li>
+            <span class="event-dot" aria-hidden="true"></span>
+            <span>{{ update.message }} · {{ update.created_at | time_ago }}</span>
+          </li>
+        {% endif %}
+      {% endfor %}
+    </ol>
+
+    <form method="post" action="{{ url_for('web.portal_reply', ticket_id=ticket.id) }}" class="composer" id="responder">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label class="sr-only" for="message">Mensagem</label>
+      <textarea id="message" name="message" maxlength="5000" required
+                placeholder="{{ 'O problema voltou? Escreva aqui para reabrir o chamado' if closed else 'Responda ao suporte ou acrescente uma informação' }}"></textarea>
+      <div class="composer-foot">
+        {% if closed %}<input type="hidden" name="reopen" value="1"><span class="muted small">Enviar uma mensagem reabre o chamado.</span>
+        {% else %}<span class="muted small">O suporte é avisado no painel.</span>{% endif %}
+        <button type="submit" class="button primary">{{ 'Reabrir chamado' if closed else 'Enviar' }}</button>
+      </div>
+    </form>
+  </div>
+
+  <aside class="properties" aria-label="Detalhes do chamado">
+    <p class="prop-title mono">{{ ticket.id | ticket_key }} · {{ ticket.category }}</p>
+    <div class="prop"><span>Status</span><span>{{ status_icon(ticket.status) }} {{ ticket.status }}</span></div>
+    <div class="prop"><span>Urgência</span><span>{{ ticket.priority }}</span></div>
+    <div class="prop"><span>Técnico</span><span>{{ ticket.technician or ('Equipe de suporte' if closed else 'Aguardando atendimento') }}</span></div>
+    <hr class="prop-divider">
+    <div class="prop"><span>Aberto</span><span title="{{ ticket.created_at | datetime_br }}">{{ ticket.created_at | time_ago }}</span></div>
+    <div class="prop"><span>Atualizado</span><span>{{ ticket.updated_at | time_ago }}</span></div>
+    {% if ticket.closed_at %}<div class="prop"><span>Encerrado</span><span>{{ ticket.closed_at | datetime_br }}</span></div>{% endif %}
+    {% if ticket.asset_hostname %}
+      <hr class="prop-divider">
+      <div class="prop"><span>Computador</span><span class="mono">{{ ticket.asset_hostname }}</span></div>
+    {% endif %}
+  </aside>
+</section>
+{% endblock %}

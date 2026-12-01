@@ -235,7 +235,11 @@ def get_monitors() -> list[dict]:
 def get_disks() -> list[dict]:
     disks = []
     for partition in psutil.disk_partitions():
-        if "loop" in partition.opts or not partition.fstype or partition.device.startswith("/dev/loop"):
+        opts = partition.opts.split(",")
+        # Pendrives e CD/DVD ficam de fora: entram e saem toda hora e poluiriam o histórico de hardware
+        if {"loop", "removable", "cdrom"} & set(opts) or not partition.fstype:
+            continue
+        if partition.device.startswith("/dev/loop"):
             continue
         try:
             usage = psutil.disk_usage(partition.mountpoint)
@@ -273,10 +277,24 @@ def get_ip_address() -> str:
 
 
 def get_logged_user() -> str:
+    """Quem está usando a máquina.
+
+    No Windows, lê o usuário da sessão no console via WMI: rodando como tarefa agendada (SYSTEM),
+    getpass.getuser() devolveria "SYSTEM", e o histórico de rodízio de usuários ficaria errado.
+    """
+    conn = _wmi()
+    if conn:
+        try:
+            session_user = conn.Win32_ComputerSystem()[0].UserName  # ex.: EMPRESA\\ana.silva
+            if session_user:
+                return session_user.split("\\")[-1]
+        except Exception:
+            pass
     try:
-        return getpass.getuser()
+        user = getpass.getuser()
     except Exception:
         return UNKNOWN
+    return UNKNOWN if user.upper() == "SYSTEM" or user.endswith("$") else user
 
 
 def get_inventory_data() -> dict:
