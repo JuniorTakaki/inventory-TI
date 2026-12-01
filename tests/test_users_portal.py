@@ -51,6 +51,14 @@ def test_admin_criado_mesmo_com_usuarios_comuns_ja_cadastrados(db_path):
     assert db.authenticate(db_path, "teste", "teste1234")["role"] == "usuario"
 
 
+def test_senha_curta_no_env_avisa_na_tela_de_login(db_path):
+    db.init_db(db_path)
+    db.create_user(db_path, username="teste", name="Teste", password="teste1234", role="usuario")
+    client = create_app(Settings(db_path=db_path, api_token=TOKEN, web_password="1234")).test_client()
+    assert not db.has_active_support(db_path)
+    assert "Nenhum usuário de suporte ativo" in client.get("/login").get_data(as_text=True)
+
+
 def test_senha_guardada_como_hash(app, db_path):
     with db.connect(db_path) as conn:
         stored = conn.execute("SELECT password_hash FROM users WHERE username = 'admin'").fetchone()[0]

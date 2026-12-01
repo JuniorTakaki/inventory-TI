@@ -187,8 +187,9 @@ def create_web_blueprint(db_path) -> Blueprint:
     def login():
         if g.user:
             return redirect(home_for(g.user))
+        no_support = not db.has_active_support(db_path)
         if request.method == "GET":
-            return render_template("login.html")
+            return render_template("login.html", no_support=no_support)
 
         check_csrf()
         ip = request.remote_addr or "desconhecido"
@@ -199,7 +200,8 @@ def create_web_blueprint(db_path) -> Blueprint:
         user = db.authenticate(db_path, username, request.form.get("password", ""))
         if user is None:
             failures.setdefault(ip, []).append(time.monotonic())
-            return render_template("login.html", error="Usuário ou senha incorretos.", username=username), 401
+            return render_template("login.html", error="Usuário ou senha incorretos.", username=username,
+                                   no_support=no_support), 401
         failures.pop(ip, None)
         session.clear()  # nova sessão a cada login (evita fixação de sessão)
         session.permanent = True

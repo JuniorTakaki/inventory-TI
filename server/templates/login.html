@@ -5,6 +5,12 @@
   <p class="brand"><span class="brand-mark" aria-hidden="true"></span>Inventário de TI</p>
   <h1>Entrar</h1>
   <p class="muted">Suporte e usuários entram pelo mesmo lugar.</p>
+  {% if no_support %}
+    <div class="flash flash-error" role="alert">
+      Nenhum usuário de suporte ativo. Defina INVENTORY_WEB_PASSWORD no .env com pelo menos 8 caracteres
+      e reinicie o servidor: o usuário admin é criado automaticamente.
+    </div>
+  {% endif %}
   {% if error %}<div class="flash flash-error" role="alert">{{ error }}</div>{% endif %}
   <form method="post" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
