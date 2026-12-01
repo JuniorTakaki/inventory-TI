@@ -436,11 +436,11 @@ def list_tickets(db_path, *, scope: str = "abertos", priority: str = "", search:
         where.append("(t.title LIKE ? OR t.asset_hostname LIKE ? OR t.requester LIKE ? OR CAST(t.id AS TEXT) = ?)")
         params += [f"%{search}%"] * 3 + [search.lstrip("#")]
     closed = ", ".join(f"'{status}'" for status in TICKET_CLOSED_STATUSES)
-    sql = (  # nosec B608 - trechos fixos; filtros vão como parâmetros
-        "SELECT t.*, a.device_model FROM tickets t LEFT JOIN assets a ON a.hostname = t.asset_hostname"
-        + (" WHERE " + " AND ".join(where) if where else "")
-        + f" ORDER BY t.status IN ({closed}), {_PRIORITY_ORDER}, t.created_at DESC"
-    )
+    base = "SELECT t.*, a.device_model FROM tickets t LEFT JOIN assets a ON a.hostname = t.asset_hostname"
+    filters = " WHERE " + " AND ".join(where) if where else ""
+    order = f" ORDER BY t.status IN ({closed}), {_PRIORITY_ORDER}, t.created_at DESC"
+    # Trechos fixos definidos no código; os filtros do usuário vão como parâmetros (?).
+    sql = base + filters + order  # nosec B608
     with connect(db_path) as conn:
         return [dict(row) for row in conn.execute(sql, params)]
 
@@ -488,10 +488,9 @@ def update_ticket(db_path, ticket_id: int, *, author: str, message: str = "", st
         values.update({column: new for column, _, _, new in changes})
         if any(column == "status" for column, *_ in changes):
             values["closed_at"] = now if status in TICKET_CLOSED_STATUSES else None
-        assignments = ", ".join(f"{column} = ?" for column in values)
-        conn.execute(  # nosec B608 - colunas fixas definidas acima
-            f"UPDATE tickets SET {assignments} WHERE id = ?", [*values.values(), ticket_id]
-        )
+        assignments = ", ".join(f"{column} = ?" for column in values)  # colunas fixas definidas acima
+        sql = f"UPDATE tickets SET {assignments} WHERE id = ?"  # nosec B608
+        conn.execute(sql, [*values.values(), ticket_id])
         for column, label, before, after in changes:
             _add_ticket_update(conn, ticket_id, author, "alteracao",
                                f"{label}: {_display(before)} → {_display(after)}", now)
@@ -505,9 +504,7 @@ def update_ticket(db_path, ticket_id: int, *, author: str, message: str = "", st
 
 def open_ticket_counts(db_path) -> dict[str, int]:
     """Quantidade de tickets abertos por device."""
-    sql = (  # nosec B608 - apenas placeholders
-        "SELECT asset_hostname, COUNT(*) AS total FROM tickets "
-        f"WHERE asset_hostname IS NOT NULL AND status IN ({_open_placeholders()}) GROUP BY asset_hostname"
-    )
+    cond = f"asset_hostname IS NOT NULL AND status IN ({_open_placeholders()})"  # só placeholders
+    sql = f"SELECT asset_hostname, COUNT(*) AS total FROM tickets WHERE {cond} GROUP BY asset_hostname"  # nosec B608
     with connect(db_path) as conn:
         return {row["asset_hostname"]: row["total"] for row in conn.execute(sql, TICKET_OPEN_STATUSES)}
