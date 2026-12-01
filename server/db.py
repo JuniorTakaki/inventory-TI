@@ -76,6 +76,7 @@ def ticket_key(ticket_id) -> str:
     """Identificador exibido do ticket, no estilo TK-12."""
     return f"{TICKET_PREFIX}-{ticket_id}"
 
+
 MAINTENANCE_DDL = """
 CREATE TABLE IF NOT EXISTS maintenance_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
